@@ -49,7 +49,7 @@ def compare(before, after, image, records):
     for key in CASES:
         old, new = ([row[key] for row in side] for side in samples)
         a, b = median(old), median(new)
-        print(f"{key[0]:15} {key[1]} {a:12.3f} {b:12.3f} {a/b:8.2f}x")
+        print(f"{key[0]:15} {key[1]} {a:12.3f} {b:12.3f} {a/b:8.2f}x", flush=True)
         records.writerow([image.name, *key, *old, *new])
 
 

@@ -138,6 +138,17 @@ void checkEdges() {
     CHECK(fast_guided_filter(impulse, guide, result.data(), 3, 3, 1, 1, .01f, 1.f) == 0);
     CHECK(result == expected);
 
+    // Exact 2x and 4x interpolation must cover the first and last groups,
+    // even when the guide aliases the destination.
+    for (float divisor : {2.f, 4.f}) {
+        Image input = pattern(64, 32, 1), alias = input, reference(input.size());
+        CHECK(fast_guided_filter(input.data(), input.data(), reference.data(),
+                                 64, 32, 1, 8, .01f, divisor) == 0);
+        CHECK(fast_guided_filter(input.data(), alias.data(), alias.data(),
+                                 64, 32, 1, 8, .01f, divisor) == 0);
+        CHECK(alias == reference && reference != input);
+    }
+
     // Every color component must influence the five-coordinate lattice.
     Byte colors[6] = {0, 0, 0, 255, 255, 255}, g[6] = {}, filtered[6] = {};
     for (int k = 0; k < 3; ++k) {

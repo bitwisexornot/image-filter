@@ -42,29 +42,31 @@ void run(const char *path, std::ofstream *dump) {
         Byte *p = c == 1 ? gray.data() : color.data();
         std::vector<Byte> result(c * n);
         Byte *q = result.data();
-        const auto measure = [&](const char *name, const std::function<int()> &filter) {
+        const auto measure = [&](const char *name, int calls, const std::function<int()> &filter) {
             if (filter()) throw std::runtime_error(std::string(name) + " warm-up failed");
             std::vector<double> times;
             for (int i = 0; i < (dump ? 1 : 9); ++i) {
+                // Batch short calls equally in both executables to reduce clock noise.
+                int status = 0;
                 const auto start = Clock::now();
-                const int status = filter();
+                for (int j = 0; j < calls; ++j) status |= filter();
                 const auto end = Clock::now();
                 if (status) throw std::runtime_error(std::string(name) + " failed");
-                times.push_back(std::chrono::duration<double, std::milli>(end - start).count());
+                times.push_back(std::chrono::duration<double, std::milli>(end - start).count() / calls);
             }
             std::sort(times.begin(), times.end());
             std::cout << name << ',' << c << ',' << result.size() << ','
                       << std::fixed << std::setprecision(6) << times[times.size() / 2] << '\n';
             if (dump) dump->write(reinterpret_cast<const char *>(q), result.size());
         };
-        measure("box", [&] { return BoxfilterFilter(p, q, w, h, c, 8); });
+        measure("box", 32, [&] { return BoxfilterFilter(p, q, w, h, c, 8); });
         if (c == 1)
-            measure("guided", [&] { return fast_guided_filter(p, p, q, w, h, c, 8, .01f, 4.f); });
-        measure("grid", [&] { return FastBilateralFilter(p, p, q, w, h, c, 12.f, 64.f / 65025); });
-        measure("lattice", [&] {
+            measure("guided", 16, [&] { return fast_guided_filter(p, p, q, w, h, c, 8, .01f, 4.f); });
+        measure("grid", c == 1 ? 4 : 1, [&] { return FastBilateralFilter(p, p, q, w, h, c, 12.f, 64.f / 65025); });
+        measure("lattice", 1, [&] {
             return permutohedral_bilateral_filter(p, p, q, w, h, c, 8.f, 48.f / 65025);
         });
-        measure("propagated", [&] { return PropagatedFilter(p, p, q, w, h, c, 4, .01f, .005f); });
+        measure("propagated", 1, [&] { return PropagatedFilter(p, p, q, w, h, c, 4, .01f, .005f); });
     }
 }
 } // namespace

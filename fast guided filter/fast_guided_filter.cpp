@@ -61,7 +61,7 @@ int nearest(int i, int input, int output) {
 
 Byte predict(const Model &m, Byte guide) {
     const float v = m[0] * guide + m[1] + .5f;
-    return v > 0 ? static_cast<Byte>(std::min(v, 255.f)) : 0;
+    return static_cast<Byte>(std::max(0.f, std::min(v, 255.f)));
 }
 
 // Match the half-pixel centers and normalization of the original SSE resampler.
@@ -77,14 +77,42 @@ Tap tap(int i, int input, int output, float gain) {
     return {j, j + 1, a, gain - a};
 }
 
+// With an even integral enlargement, adjacent coefficient pairs always use
+// the same interpolation weights. Process a group at a time so the compiler
+// can vectorize the pairwise interpolation without indirect column lookups.
+template<int Factor>
+void expandLine(const Model *line, int width, const Byte *guide, Byte *dst) {
+    const int edge = Factor / 2;
+    for (int i = 0; i < edge; ++i) {
+        const int last = width * Factor - 1 - i;
+        dst[i] = predict({{line[0][0] * scale, line[0][1] * scale}}, guide[i]);
+        dst[last] = predict({{line[width - 1][0] * scale, line[width - 1][1] * scale}}, guide[last]);
+    }
+    for (int x = 0; x < width - 1; ++x) {
+        for (int i = 0; i < Factor; ++i) {
+            const float a = (1.f - (i + .5f) / Factor) * scale;
+            const float b = scale - a;
+            Model m;
+            for (int k = 0; k < 2; ++k)
+                m[k] = line[x][k] * a + line[x + 1][k] * b;
+            const int j = edge + x * Factor + i;
+            dst[j] = predict(m, guide[j]);
+        }
+    }
+}
+
 void render(const Model *model, int sw, int sh, const Byte *guide, Byte *dst, int w, int h) {
     if (sw == w && sh == h) {
         for (int i = 0; i < w * h; ++i)
             dst[i] = predict({{model[i][0] * scale, model[i][1] * scale}}, guide[i]);
         return;
     }
-    std::vector<Tap> columns(w);
-    for (int x = 0; x < w; ++x) columns[x] = tap(x, sw, w, scale);
+    const int factor = w % sw == 0 ? w / sw : 0;
+    std::vector<Tap> columns;
+    if (factor != 2 && factor != 4) {
+        columns.resize(w);
+        for (int x = 0; x < w; ++x) columns[x] = tap(x, sw, w, scale);
+    }
     std::vector<Model> line(sw);
     for (int y = 0; y < h; ++y) {
         const Tap t = tap(y, sh, h, 1.f);
@@ -96,12 +124,16 @@ void render(const Model *model, int sw, int sh, const Byte *guide, Byte *dst, in
 
         // Interpolate both coefficients and evaluate at full resolution in
         // the same loop, without allocating two full-size float images.
-        for (int x = 0; x < w; ++x) {
-            const Tap u = columns[x];
-            Model m;
-            for (int k = 0; k < 2; ++k)
-                m[k] = line[u.first][k] * u.a + line[u.second][k] * u.b;
-            dst[x] = predict(m, guide[x]);
+        if (factor == 2) expandLine<2>(line.data(), sw, guide, dst);
+        else if (factor == 4) expandLine<4>(line.data(), sw, guide, dst);
+        else {
+            for (int x = 0; x < w; ++x) {
+                const Tap u = columns[x];
+                Model m;
+                for (int k = 0; k < 2; ++k)
+                    m[k] = line[u.first][k] * u.a + line[u.second][k] * u.b;
+                dst[x] = predict(m, guide[x]);
+            }
         }
         dst += w;
         guide += w;
