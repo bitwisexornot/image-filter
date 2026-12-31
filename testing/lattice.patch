@@ -1,0 +1,103 @@
+# lattice.patch | testing/lattice.patch | rev 1.0.0
+diff --git a/permutohedral bilateral filter/macros.h b/permutohedral bilateral filter/macros.h
+index d005e2c..c254e5a 100644
+--- a/permutohedral bilateral filter/macros.h
++++ b/permutohedral bilateral filter/macros.h
+@@ -65,46 +64,0 @@ static void assert(bool cond, const char *fmt, ...) {
+-// stuff below here makes up for C99 not being supported (I'm looking at you msvc!)
+-#ifndef isnan
+-static inline bool isnan(float x) {
+-    unsigned char *s = ((unsigned char *)(&x));
+-
+-    // exponent is 255
+-    bool exp255 = ((s[3] >> 1) == 127) && (s[2] & 1);
+-    // sign bit
+-    //bool positive = s[3] & 1;
+-    // mantissa is non zero
+-    bool mantissa = s[0] || s[1] || (s[2] >> 1);
+-
+-    return exp255 && mantissa;
+-}
+-#endif
+-
+-#ifndef isfinite
+-static inline float isfinite(float x) {
+-    unsigned char *s = ((unsigned char *)(&x));
+-
+-    // exponent is 255
+-    bool exp255 = ((s[3] >> 1) == 127) && (s[2] & 1);
+-    // sign bit
+-    //bool positive = s[3] & 1;
+-    // mantissa is non zero
+-    bool mantissa = s[0] || s[1] || (s[2] >> 1);
+-
+-    return exp255 && mantissa;
+-}
+-#endif
+-
+-#ifndef isinf
+-static inline float isinf(float x) {
+-    unsigned char *s = ((unsigned char *)(&x));
+-
+-    // exponent is 255
+-    bool exp255 = ((s[3] >> 1) == 127) && (s[2] & 1);
+-    // sign bit
+-    //bool positive = s[3] & 1;
+-    // mantissa is non zero
+-    bool mantissa = s[0] || s[1] || (s[2] >> 1);
+-
+-    return exp255 && (!mantissa);
+-}
+-#endif
+-
+diff --git a/permutohedral bilateral filter/permutohedral.h b/permutohedral bilateral filter/permutohedral.h
+index cbb4936..dd7cae8 100644
+--- a/permutohedral bilateral filter/permutohedral.h
++++ b/permutohedral bilateral filter/permutohedral.h
+@@ -25,0 +26 @@ class HashTablePermutohedral {
++  ~HashTablePermutohedral() { delete[] entries; delete[] keys; delete[] values; }
+@@ -53 +54 @@ class HashTablePermutohedral {
+-    if (filled >= (capacity/2)-1) { grow(); }
++    if (filled >= (capacity/2)-1) { grow(); h = hash(key) % capacity; }
+@@ -108 +108,0 @@ class HashTablePermutohedral {
+-    printf("Resizing hash table\n");
+@@ -225,0 +226 @@ class PermutohedralLattice {
++    delete[] col;
+@@ -233,0 +235,4 @@ class PermutohedralLattice {
++ ~PermutohedralLattice() {
++    delete[] elevated; delete[] scaleFactor; delete[] greedy; delete[] rank;
++    delete[] barycentric; delete[] replay; delete[] canonical; delete[] key;
++ }
+@@ -403 +407,0 @@ class PermutohedralLattice {
+-	printf(" %d", j);fflush(stdout);
+@@ -412,2 +416,2 @@ class PermutohedralLattice {
+-	  neighbor1[j] = key[j] - d;
+-	  neighbor2[j] = key[j] + d; // keys to the neighbors along the given axis.
++	  if (j < d) neighbor1[j] = key[j] - d;
++	  if (j < d) neighbor2[j] = key[j] + d; // keys to the neighbors along the given axis.
+@@ -441 +445 @@ class PermutohedralLattice {
+-	delete oldValue;
++	delete[] oldValue;
+@@ -443 +447 @@ class PermutohedralLattice {
+-	delete newValue;
++	delete[] newValue;
+@@ -445 +448,0 @@ class PermutohedralLattice {
+-      printf("\n");
+@@ -447,3 +450,3 @@ class PermutohedralLattice {
+-      delete zero;
+-      delete neighbor1;
+-      delete neighbor2;
++      delete[] zero;
++      delete[] neighbor1;
++      delete[] neighbor2;
+diff --git a/permutohedral bilateral filter/permutohedral_bilateral_filter.cpp b/permutohedral bilateral filter/permutohedral_bilateral_filter.cpp
+index c0f341b..e1f600d 100644
+--- a/permutohedral bilateral filter/permutohedral_bilateral_filter.cpp
++++ b/permutohedral bilateral filter/permutohedral_bilateral_filter.cpp
+@@ -23,0 +24 @@ static int _permutohedral_bilateral_filter_singlechannel(unsigned char *src, uns
++    delete[] input.data;
+@@ -70 +71 @@ static int _permutohedral_bilateral_filter_color(unsigned char *src, unsigned ch
+-    PBFimage positions(1, input.width, input.height, 3);//5
++    PBFimage positions(1, input.width, input.height, 5);
+@@ -74,0 +76 @@ static int _permutohedral_bilateral_filter_color(unsigned char *src, unsigned ch
++    delete[] input.data;
