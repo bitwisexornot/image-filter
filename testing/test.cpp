@@ -175,7 +175,10 @@ void checkEdges() {
 }
 } // namespace
 
+void testSharpen();
+
 int main() {
+    testSharpen();
     checkEdges();
     checkHelpers();
     for (int c : {1, 3}) {

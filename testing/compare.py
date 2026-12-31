@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 ROUNDS = 9
 CASES = [(name, c) for c in (1, 3)
-         for name in ("box", "guided", "grid", "lattice", "propagated")
+         for name in ("box", "guided", "grid", "lattice", "propagated", "cas", "domain")
          if c == 1 or name != "guided"]
 
 
@@ -45,6 +45,7 @@ def compare(before, after, image, records):
                                      f"first difference at output byte {offset}")
                 samples[side].append(times)
     print(f"{image}: {len(expected)} bytes match, SHA-256 {hashlib.sha256(expected).hexdigest()}")
+    print("cas and domain use local scalar references. Other rows use b22dfff with repairs.")
     print("filter          c    before ms     after ms   speedup")
     for key in CASES:
         old, new = ([row[key] for row in side] for side in samples)

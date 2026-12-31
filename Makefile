@@ -5,10 +5,17 @@ CXXFLAGS ?= -O3 -std=c++11 -Wall -Wextra -Wpedantic
 OUT := build
 SRC := .
 OBJECTS := $(addprefix $(OUT)/,boxfilter.o guided.o grid.o image.o lattice.o propagated.o)
+ORACLES := $(OUT)/reference_cas.o $(OUT)/reference_domain.o
+ifeq ($(SRC),.)
+OBJECTS += $(OUT)/contrast_adaptive.o $(OUT)/domain_transform.o
+else
+$(OUT)/benchmark.o: override CPPFLAGS += -DIMAGE_FILTER_REFERENCE
+BENCH_EXTRA := $(ORACLES)
+endif
 LIB := $(OUT)/libimagefilter.a
 IMAGES := build/images/astronaut.ppm build/images/coffee.ppm
 
-.PHONY: all clean test benchmark images compare sanitize reference
+.PHONY: all clean test benchmark images compare sanitize reference quality
 all: $(LIB)
 
 $(OUT):
@@ -20,18 +27,24 @@ $(OUT)/grid.o: $(SRC)/fast\ bilateral\ filter/fast_bilateral_filter.cpp
 $(OUT)/image.o: $(SRC)/permutohedral\ bilateral\ filter/Image.cpp
 $(OUT)/lattice.o: $(SRC)/permutohedral\ bilateral\ filter/permutohedral_bilateral_filter.cpp
 $(OUT)/propagated.o: $(SRC)/propagated\ filter/propagated\ filter.cpp
+$(OUT)/contrast_adaptive.o: sharpen/contrast_adaptive.cpp
+$(OUT)/domain_transform.o: sharpen/domain_transform.cpp
+$(OUT)/reference_cas.o: testing/reference_cas.cpp
+$(OUT)/reference_domain.o: testing/reference_domain.cpp
+$(OUT)/test_sharpen.o: testing/test_sharpen.cpp
 $(OUT)/test.o: testing/test.cpp
 $(OUT)/benchmark.o: testing/benchmark.cpp
-$(OBJECTS) $(OUT)/test.o $(OUT)/benchmark.o: | $(OUT)
+COMPILE := $(OBJECTS) $(ORACLES) $(OUT)/test.o $(OUT)/test_sharpen.o $(OUT)/benchmark.o
+$(COMPILE): | $(OUT)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c "$<" -o "$@"
 
-$(OBJECTS) $(OUT)/test.o $(OUT)/benchmark.o: Makefile
+$(COMPILE): Makefile
 
 $(LIB): $(OBJECTS)
 	$(AR) rcs $@ $^
 
-$(OUT)/test: $(OUT)/test.o $(LIB)
-$(OUT)/benchmark: $(OUT)/benchmark.o $(LIB)
+$(OUT)/test: $(OUT)/test.o $(OUT)/test_sharpen.o $(ORACLES) $(LIB)
+$(OUT)/benchmark: $(OUT)/benchmark.o $(BENCH_EXTRA) $(LIB)
 $(OUT)/test $(OUT)/benchmark:
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
@@ -46,6 +59,9 @@ images:
 
 benchmark: $(OUT)/benchmark images
 	./$(OUT)/benchmark $(IMAGES)
+
+quality: $(OUT)/benchmark images
+	./$(OUT)/benchmark --quality $(IMAGES)
 
 # Keep legacy objects and symbols in a separate executable. The reference
 # requires Git history and an x86 SSE2 toolchain. Normal builds need neither.
@@ -62,4 +78,4 @@ compare: $(OUT)/benchmark reference images
 clean:
 	rm -rf build
 
--include $(OBJECTS:.o=.d) $(OUT)/test.d $(OUT)/benchmark.d
+-include $(COMPILE:.o=.d)

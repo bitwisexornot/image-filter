@@ -5,9 +5,18 @@
 #include "../permutohedral bilateral filter/permutohedral_bilateral_filter.h"
 #include "../propagated filter/propagated filter.h"
 
+#ifdef IMAGE_FILTER_REFERENCE
+#include "sharpen_reference.h"
+#else
+#include "../sharpen/contrast_adaptive.h"
+#include "../sharpen/domain_transform.h"
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <climits>
+#include <cmath>
+#include <limits>
 #include <fstream>
 #include <functional>
 #include <iomanip>
@@ -20,7 +29,56 @@ namespace {
 using Byte = unsigned char;
 using Clock = std::chrono::steady_clock;
 
-void run(const char *path, std::ofstream *dump) {
+#ifdef IMAGE_FILTER_REFERENCE
+constexpr auto cas = ReferenceCAS;
+constexpr auto domain = ReferenceDomain;
+#else
+constexpr auto cas = ContrastAdaptiveSharpen;
+constexpr auto domain = DomainTransformSharpen;
+#endif
+
+// Measure recovery after one known blur, independently of timing. This
+// controlled comparison is not a general perceptual image-quality score.
+void quality(const Byte *original, int w, int h, int c) {
+    const int bytes = w * h * c;
+    std::vector<Byte> soft(bytes), output(bytes);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            for (int k = 0; k < c; ++k) {
+                int sum = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int row = std::max(0, std::min(h - 1, y + dy));
+                        const int col = std::max(0, std::min(w - 1, x + dx));
+                        sum += original[(row * w + col) * c + k] * (dx ? 1 : 2) * (dy ? 1 : 2);
+                    }
+                soft[(y * w + x) * c + k] = static_cast<Byte>((sum + 8) / 16);
+            }
+
+    const auto psnr = [&](const std::vector<Byte> &pixels) {
+        double error = 0;
+        for (int i = 0; i < bytes; ++i) {
+            const int d = original[i] - pixels[i];
+            error += d * d;
+        }
+        return error > 0 ? 10 * std::log10(65025.0 * bytes / error)
+                         : std::numeric_limits<double>::infinity();
+    };
+    std::cout << std::fixed << std::setprecision(3) << c << ',' << psnr(soft);
+    for (float sharpness : {.5f, 1.f}) {
+        if (cas(soft.data(), output.data(), w, h, c, sharpness))
+            throw std::runtime_error("CAS quality test failed");
+        std::cout << ',' << psnr(output);
+    }
+    for (float spatial : {2.f, 5.f}) {
+        if (domain(soft.data(), output.data(), w, h, c, spatial, .12f, 1.f))
+            throw std::runtime_error("Domain transform quality test failed");
+        std::cout << ',' << psnr(output);
+    }
+    std::cout << '\n';
+}
+
+void run(const char *path, std::ofstream *dump, bool checkQuality = false) {
     // Simple P6 input produced by images.sh. Keep decoding and packing untimed.
     std::ifstream in(path, std::ios::binary);
     std::string magic;
@@ -40,6 +98,10 @@ void run(const char *path, std::ofstream *dump) {
 
     for (int c : {1, 3}) {
         Byte *p = c == 1 ? gray.data() : color.data();
+        if (checkQuality) {
+            quality(p, w, h, c);
+            continue;
+        }
         std::vector<Byte> result(c * n);
         Byte *q = result.data();
         const auto measure = [&](const char *name, int calls, const std::function<int()> &filter) {
@@ -67,6 +129,8 @@ void run(const char *path, std::ofstream *dump) {
             return permutohedral_bilateral_filter(p, p, q, w, h, c, 8.f, 48.f / 65025);
         });
         measure("propagated", 1, [&] { return PropagatedFilter(p, p, q, w, h, c, 4, .01f, .005f); });
+        measure("cas", 8, [&] { return cas(p, q, w, h, c, .5f); });
+        measure("domain", 1, [&] { return domain(p, q, w, h, c, 2.f, .12f, 1.f); });
     }
 }
 } // namespace
@@ -79,10 +143,13 @@ int main(int argc, char **argv) try {
         run(argv[3], &out);
         out.close();
     } else {
-        if (argc < 2) throw std::runtime_error("Usage: benchmark input.ppm [...]");
-        for (int i = 1; i < argc; ++i) {
-            std::cout << argv[i] << "\nfilter,channels,bytes,median_ms\n";
-            run(argv[i], nullptr);
+        const bool check = argc > 1 && std::string(argv[1]) == "--quality";
+        const int first = check ? 2 : 1;
+        if (argc <= first) throw std::runtime_error("Usage: benchmark [--quality] input.ppm [...]");
+        for (int i = first; i < argc; ++i) {
+            std::cout << argv[i] << (check ? "\nchannels,blur_dB,cas_0.5_dB,cas_1_dB,domain_2_dB,domain_5_dB\n"
+                                           : "\nfilter,channels,bytes,median_ms\n");
+            run(argv[i], nullptr, check);
         }
     }
     return 0;
