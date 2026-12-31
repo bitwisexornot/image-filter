@@ -1,3 +1,4 @@
+// msg_stream.h | fast bilateral filter/msg_stream.h | rev 1.0.0
 /*! \file Msg_stream
 
 \verbatim
@@ -36,7 +37,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 \endverbatim
 
  *  This file contains code made by Sylvain Paris under supervision of
- * François Sillion for his PhD work with <a
+ * FranÃ§ois Sillion for his PhD work with <a
  * href="http://www-artis.imag.fr">ARTIS project</a>. ARTIS is a
  * research project in the GRAVIR/IMAG laboratory, a joint unit of
  * CNRS, INPG, INRIA and UJF.
@@ -60,10 +61,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
 
-#ifndef __MSG_STREAM__
-#define __MSG_STREAM__
+#ifndef IMAGE_FILTER_BILATERAL_MSG_STREAM_H
+#define IMAGE_FILTER_BILATERAL_MSG_STREAM_H
 
 
+#include <cstdlib>
 #include <iostream>
 #include <string>
 
@@ -98,7 +100,7 @@ public:
   operator<<(std::ostream& (*f)(std::ostream&));
 
   //! Classical destructor.
-  inline virtual ~Warning_stream();
+  virtual ~Warning_stream() = default;
 
   friend Warning_stream& done(Warning_stream& w);
 
@@ -128,8 +130,8 @@ private:
 */
 
 namespace {
-  Warning_stream warning("warning : ",false,&std::cerr);
-  Warning_stream error("fatal error : ",true,&std::cerr);
+  thread_local Warning_stream warning("warning : ",false,&std::cerr);
+  thread_local Warning_stream error("fatal error : ",true,&std::cerr);
 }
 
 
@@ -219,7 +221,7 @@ Warning_stream& done(Warning_stream& w){
   w.out->flush();
   
   if (w.is_fatal){
-    exit(1);
+    std::exit(EXIT_FAILURE);
   }
 
   w.output_header = true;
@@ -228,7 +230,6 @@ Warning_stream& done(Warning_stream& w){
 }
 
 
-Warning_stream::~Warning_stream(){}
 
 } // END OF namespace Message
 

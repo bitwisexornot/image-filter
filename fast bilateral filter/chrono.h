@@ -1,7 +1,8 @@
+// chrono.h | fast bilateral filter/chrono.h | rev 1.0.0
 /*! \file
   \verbatim
   
-    Copyright (c) 2006, Sylvain Paris and Frédo Durand
+    Copyright (c) 2006, Sylvain Paris and FrÃ©do Durand
 
     Permission is hereby granted, free of charge, to any person
     obtaining a copy of this software and associated documentation
@@ -26,10 +27,10 @@
   \endverbatim
 */
 
-#ifndef __CHRONO__
-#define __CHRONO__
+#ifndef IMAGE_FILTER_BILATERAL_CHRONO_H
+#define IMAGE_FILTER_BILATERAL_CHRONO_H
 
-#include <ctime>
+#include <chrono>
 
 #include <iostream>
 #include <sstream>
@@ -58,8 +59,9 @@ private:
 
   bool         is_started;
   bool         reported;
-  std::clock_t start_clock;
-  std::clock_t cumulative_clock;
+  using Clock = std::chrono::steady_clock;
+  Clock::time_point start_clock;
+  Clock::duration cumulative_clock;
   unsigned int n_starts;
 };
 
@@ -84,8 +86,8 @@ Chrono::Chrono(const std::string t):
   title(t),
   is_started(false),
   reported(false),
-  start_clock(0),
-  cumulative_clock(0),
+  start_clock(),
+  cumulative_clock(),
   n_starts(0){
 
 }
@@ -99,8 +101,9 @@ void Chrono::start(){
   }
 
   is_started = true;
+  reported = false;
   n_starts++;
-  start_clock = std::clock();
+  start_clock = Clock::now();
 }
 
 
@@ -110,7 +113,7 @@ void Chrono::stop(){
     return;
   }
 
-  cumulative_clock += std::clock() - start_clock;
+  cumulative_clock += Clock::now() - start_clock;
   is_started = false;
 }
 
@@ -121,7 +124,9 @@ void Chrono::reset(){
     return;
   }
 
-  cumulative_clock = 0;
+  cumulative_clock = Clock::duration::zero();
+  n_starts = 0;
+  reported = false;
 }
 
 
@@ -132,9 +137,9 @@ std::string Chrono::report(){
   }
 
   std::ostringstream msg;
-  msg<<"["<<title<<"] cumulative time: "<<(static_cast<float>(cumulative_clock)/CLOCKS_PER_SEC)
+  msg<<"["<<title<<"] cumulative time: "<<time_in_seconds()
      <<"s\t#run: "<<n_starts<<"\taverage time: "
-     <<(static_cast<float>(cumulative_clock)/CLOCKS_PER_SEC/n_starts)<<"s";
+     <<(n_starts ? time_in_seconds() / n_starts : 0.0f)<<"s";
   reported = true;
   return msg.str();
 }
@@ -147,7 +152,7 @@ std::string Chrono::time_report(){
   }
 
   std::ostringstream msg;
-  msg<<(static_cast<float>(cumulative_clock)/CLOCKS_PER_SEC);
+  msg<<time_in_seconds();
   reported = true;
   return msg.str();
 }
@@ -161,7 +166,7 @@ float Chrono::time_in_seconds(){
 
   reported = true;
 
-  return static_cast<float>(cumulative_clock) / CLOCKS_PER_SEC;
+  return std::chrono::duration<float>(cumulative_clock).count();
 }
 
 
@@ -171,7 +176,7 @@ Chrono::~Chrono(){
     stop();
   }
 
-  if (!reported){
+  if (!reported && n_starts){
     Message::warning<<"Chrono '"<<title<<"' is destroyed without having given its result.\n"
 		    <<report()<<Message::done;
     

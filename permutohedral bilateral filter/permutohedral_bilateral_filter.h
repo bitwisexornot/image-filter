@@ -1,24 +1,12 @@
-#ifndef __PERMUTOHEDRAL_BILATERAL_FILTER_H_
-#define __PERMUTOHEDRAL_BILATERAL_FILTER_H_
+// permutohedral_bilateral_filter.h | permutohedral bilateral filter/permutohedral_bilateral_filter.h | rev 1.0.0
+#ifndef IMAGE_FILTER_PERMUTOHEDRAL_BILATERAL_FILTER_H
+#define IMAGE_FILTER_PERMUTOHEDRAL_BILATERAL_FILTER_H
 
-
-/*
-@function    fast_bilateral_filter
-@param       [in]      src:						  input image
-@param       [in]      guidance:                  guided image
-@param       [in/out]] dst:                       output image
-@param       [in]      w:                         width of image
-@param       [in]      h:                         height of image
-@param       [in]      c:						  channel of image, only c = 1 or c = 3
-@param       [in]      sigma_s:					  filter sigma in the coordinate space. A larger value of the parameter means that farther pixels will influence each other as long as their colors are close enough (see sigmaColor ). When d>0, it specifies the neighborhood size regardless of sigmaSpace. Otherwise, d is proportional to sigmaSpace.
-@param       [in]      sigma_r:			          filter sigma in the color space. A larger value of the parameter means that farther colors within the pixel neighborhood (see sigmaSpace) will be mixed together, resulting in larger areas of semi-equal color.
-@return£º										  0:ok; 1:error
-@brief£º
-try:(src,guidance,dst,w,h,c,1.6f, 0.6f)
-*/
+// Source, guidance and destination each contain w*h*c packed bytes (c = 1 or 3).
+// In-place filtering is supported. Both sigmas must be finite and positive.
+// Spatial deviation is in pixels. Range deviation in byte units is sigma_r * 255^2.
+// Returns 0 on success, 1 on invalid input, lattice overflow or allocation failure.
 int permutohedral_bilateral_filter(unsigned char *src, unsigned char *guidance, unsigned char *dst,
-    int w, int h, int c, float sigma_s, float sigma_r);
-
-
+                                  int w, int h, int c, float sigma_s, float sigma_r);
 
 #endif

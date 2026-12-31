@@ -1,7 +1,8 @@
+// array_n.h | fast bilateral filter/array_n.h | rev 1.0.0
 /*! \file
   \verbatim
   
-    Copyright (c) 2006, Sylvain Paris and Frédo Durand
+    Copyright (c) 2006, Sylvain Paris and FrÃ©do Durand
 
     Permission is hereby granted, free of charge, to any person
     obtaining a copy of this software and associated documentation
@@ -26,14 +27,13 @@
   \endverbatim
 */
 
-#ifndef __ARRAY_N__
-#define __ARRAY_N__
+#ifndef IMAGE_FILTER_BILATERAL_ARRAY_N_H
+#define IMAGE_FILTER_BILATERAL_ARRAY_N_H
 
-#ifdef ARRAY_EXCEPTION
-#  include <stdexcept>
-#else
-#  include <iostream>
-#endif
+#include <cstddef>
+#include <limits>
+#include <stdexcept>
+#include <utility>
   
 #include <algorithm>
 #include <vector>
@@ -82,7 +82,7 @@ public:
   //@}
 
   //! Standard value
-  static const size_type dimension = N;
+  static constexpr size_type dimension = N;
   
   
   //@{
@@ -220,6 +220,20 @@ public:
 
 private:
 
+  template<typename Vector_ND>
+  static size_type checkedSize(const Vector_ND& shape, key_type& result) {
+    size_type count = 1;
+    for (size_type n = 0; n < N; ++n) {
+      const size_type extent = shape[n];
+      if (extent > std::numeric_limits<unsigned int>::max() ||
+          (extent && count > std::numeric_limits<size_type>::max() / extent))
+        throw std::length_error("N-dimensional array size overflow");
+      result[n] = static_cast<unsigned int>(extent);
+      count *= extent;
+    }
+    return count;
+  }
+
   //! Dimension of the array.
   key_type dim_size;
   
@@ -272,17 +286,10 @@ Array_ND<N,T,A>::Array_ND(const Vector_ND& size_vector,
 			  const T& val,const A& a):
   storage(a){
 
-  size_type s = 1;
-  
-  for(size_type n=0;n<N;n++){
-
-    const size_type a = size_vector[n];
-    
-    dim_size[n] = a;
-    s *= a;
-  }
-
+  key_type dimensions;
+  const size_type s = checkedSize(size_vector, dimensions);
   storage.assign(s,val);
+  dim_size = dimensions;
 }
 
 
@@ -300,16 +307,7 @@ Array_ND<N,T,A>::Array_ND(Element_iterator begin_elt,
 			  const A& a):
   storage(a){
 
-  size_type s = 1;
-  
-  for(size_type n=0;n<N;n++){
-
-    const size_type a = size_vector[n];
-    
-    dim_size[n] = a;
-    s *= a;
-  }
-
+  const size_type s = checkedSize(size_vector, dim_size);
   storage.reserve(s);
   
   Element_iterator elt;
@@ -319,13 +317,7 @@ Array_ND<N,T,A>::Array_ND(Element_iterator begin_elt,
   }
 
   if (index!=s) {
-    storage.clear();
-    storage.reserve(0);
-#ifdef ARRAY_EXCEPTION
     throw std::length_error("Not enough elements to initialize the array");
-#else
-    std::cerr<<"[Array_ND<T,A>::Array_ND] Not enough elements to initialize the array"<<std::endl;
-#endif
   }
 }
     
@@ -341,17 +333,10 @@ void
 Array_ND<N,T,A>::assign(const Vector_ND& size_vector,
 			const T& val){
 
-  size_type s = 1;
-  
-  for(size_type n=0;n<N;n++){
-
-    const size_type a = size_vector[n];
-    
-    dim_size[n] = a;
-    s *= a;
-  }
-
+  key_type dimensions;
+  const size_type s = checkedSize(size_vector, dimensions);
   storage.assign(s,val);
+  dim_size = dimensions;
 }
 
 
@@ -405,17 +390,10 @@ template<typename Vector_ND>
 void
 Array_ND<N,T,A>::resize(const Vector_ND& size_vector){
 
-  size_type s = 1;
-  
-  for(size_type n=0;n<N;n++){
-
-    const size_type a = size_vector[n];
-    
-    dim_size[n] = a;
-    s *= a;
-  }
-
+  key_type dimensions;
+  const size_type s = checkedSize(size_vector, dimensions);
   storage.resize(s);
+  dim_size = dimensions;
 }
 
 
@@ -445,13 +423,11 @@ template<unsigned int N,typename T,typename A>
 void 
 Array_ND<N,T,A>::swap(Array_ND<N,T,A>& a){
 
-  const key_type buf = dim_size;
-  dim_size           = a.dim_size;
-  a.dim_size         = buf;
-
-//   swap(dim_size,a.dim_size);
-  
-  storage.swap(a.storage);  
+  std::swap(dim_size, a.dim_size);
+#ifdef ARRAY_N_ENABLE_ORIGIN_SHIFT
+  std::swap(origin, a.origin);
+#endif
+  storage.swap(a.storage);
 }
 
 
@@ -525,12 +501,7 @@ Array_ND<N,T,A>::at(const Vector_ND& v){
   for(size_type n=0;n<N;n++){
 
     if (v[n] >= dim_size[n]){
-#ifdef ARRAY_EXCEPTION
-      throw std::out_of_range("Out of range");    
-#else
-      std::cerr<<"[Array_ND<T,A>::at] Out of range"<<std::endl;
-      exit(1);
-#endif
+      throw std::out_of_range("Out of range");
     }
   }
 
@@ -548,12 +519,7 @@ Array_ND<N,T,A>::at(const Vector_ND& v) const{
   for(size_type n=0;n<N;n++){
 
     if (v[n] >= dim_size[n]){
-#ifdef ARRAY_EXCEPTION
-      throw std::out_of_range("Out of range");    
-#else
-      std::cerr<<"[Array_ND<T,A>::at] Out of range"<<std::endl;
-      exit(1);
-#endif
+      throw std::out_of_range("Out of range");
     }
   }
 
@@ -706,7 +672,7 @@ Array_ND<N,T,A>::advance(Vector_ND* const index) const{
 
 #else
 
-  static const Vector_ND zero_start;
+  const key_type zero_start{};
   return advance(index,zero_start,dim_size);
   
 #endif

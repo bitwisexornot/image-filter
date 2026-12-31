@@ -1,3 +1,4 @@
+// geom.h | fast bilateral filter/geom.h | rev 1.0.0
 /*! \file
 
 \verbatim
@@ -36,7 +37,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 \endverbatim
 
  *  This file contains code made by Sylvain Paris under supervision of
- * François Sillion for his PhD work with <a
+ * FranÃ§ois Sillion for his PhD work with <a
  * href="http://www-artis.imag.fr">ARTIS project</a>. ARTIS is a
  * research project in the GRAVIR/IMAG laboratory, a joint unit of
  * CNRS, INPG, INRIA and UJF.
@@ -54,8 +55,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
 
-#ifndef __GEOM__
-#define __GEOM__
+#ifndef IMAGE_FILTER_BILATERAL_GEOM_H
+#define IMAGE_FILTER_BILATERAL_GEOM_H
 
 #include <cmath>
 
@@ -142,15 +143,15 @@ namespace Geometry {
 
   public:
     typedef Real value_type;
-    static const unsigned int dimension = N;
+    static constexpr unsigned int dimension = N;
     
     //@{
     //! Classical constructor.
 
-    inline Vec();
+    Vec() = default;
     explicit inline Vec(const value_type tab[N]);
     explicit inline Vec(const std::vector<value_type>& tab);
-    inline Vec(const Vec<N,Real>& v);
+    Vec(const Vec&) = default;
     //@}
 
     //@{
@@ -180,7 +181,7 @@ namespace Geometry {
     //@{
     //! Classical operator.
 
-    inline Vec<N,Real>& operator=(const Vec<N,Real>& v);
+    Vec& operator=(const Vec&) = default;
     inline bool operator==(const Vec<N,Real>& v) const;
     inline bool operator!=(const Vec<N,Real>& v) const;
     inline Vec<N,Real>& operator+=(const Vec<N,Real>& v);
@@ -204,7 +205,7 @@ namespace Geometry {
 
 
   private:
-    value_type coordinate[N];
+    value_type coordinate[N]{};
   };
 
 
@@ -748,13 +749,6 @@ namespace Geometry {
 
 */
 
-  template<int N,typename Real>
-  Vec<N,Real>::Vec(){
-    for(int i=0;i<N;i++){
-      coordinate[i] = Real();
-    }
-  }
-
 
   template<int N,typename Real>
   Vec<N,Real>::Vec(const value_type tab[N]){
@@ -775,14 +769,6 @@ namespace Geometry {
     }
   }
 
-
-  template<int N,typename Real>
-  Vec<N,Real>::Vec(const Vec<N,Real>& v){
-
-    for(int i=0;i<N;i++){
-      coordinate[i] = v.coordinate[i];
-    }
-  }
 
 
   template<int N,typename Real>
@@ -851,19 +837,6 @@ namespace Geometry {
 
 
   
-  template<int N,typename Real>
-  Vec<N,Real>&
-  Vec<N,Real>::operator=(const Vec<N,Real>& v){
-
-    if (this!=&v) {
-      for(int i=0;i<N;i++){
-	coordinate[i] = v.coordinate[i];
-      }
-    }
-
-    return *this;
-  }
-
 
 
 

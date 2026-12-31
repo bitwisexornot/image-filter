@@ -1,22 +1,13 @@
-#ifndef __FAST_BILATERAL_FILTER_H_
-#define __FAST_BILATERAL_FILTER_H_
+// fast_bilateral_filter.h | fast bilateral filter/fast_bilateral_filter.h | rev 1.0.0
+#ifndef IMAGE_FILTER_FAST_BILATERAL_FILTER_H
+#define IMAGE_FILTER_FAST_BILATERAL_FILTER_H
 
-
-/*
-@function    FastBilateralFilter
-@param       [in]      src:						  input image
-@param       [in]      guidance:                  guided image,single channel, only single channel is valid; invalid parameter in three channels 
-@param       [in/out]] dst:                       output image
-@param       [in]      w:                         width of image
-@param       [in]      h:                         height of image
-@param       [in]      c:						  channel of image, only c = 1 or c = 3
-@param       [in]      sigma_s:					  filter sigma in the coordinate space. A larger value of the parameter means that farther pixels will influence each other as long as their colors are close enough (see sigmaColor ). When d>0, it specifies the neighborhood size regardless of sigmaSpace. Otherwise, d is proportional to sigmaSpace.
-@param       [in]      sigma_r:			          filter sigma in the color space. A larger value of the parameter means that farther colors within the pixel neighborhood (see sigmaSpace) will be mixed together, resulting in larger areas of semi-equal color.
-@return£º										  0:ok; 1:error
-@brief£º
-			if guidance is NULL, still could get color filter
-*/
-int FastBilateralFilter(unsigned char *src, unsigned char *guidance, unsigned char *dst, 
-	int w, int h, int c, float sigma_s, float sigma_r);
+// Filter packed 8-bit images. Grayscale (c = 1) requires a single-channel
+// guide. BGR (c = 3) uses src as its guide and ignores guidance. dst may
+// equal src or the grayscale guide. Both sigmas must be positive and finite.
+// sigma_s is in pixels. The grid range step in byte values is 65025 * sigma_r.
+// Returns 0 on success, 1 for invalid input or unsupported allocation size.
+int FastBilateralFilter(unsigned char* src, unsigned char* guidance, unsigned char* dst,
+                        int w, int h, int c, float sigma_s, float sigma_r);
 
 #endif
