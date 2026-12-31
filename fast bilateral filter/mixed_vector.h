@@ -1,7 +1,8 @@
+// mixed_vector.h | fast bilateral filter/mixed_vector.h | rev 1.0.0
 /*! \file
   \verbatim
   
-    Copyright (c) 2006, Sylvain Paris and Frédo Durand
+    Copyright (c) 2006, Sylvain Paris and FrÃ©do Durand
 
     Permission is hereby granted, free of charge, to any person
     obtaining a copy of this software and associated documentation
@@ -27,8 +28,8 @@
 */
 
 
-#ifndef __MIXED_VECTOR__
-#define __MIXED_VECTOR__
+#ifndef IMAGE_FILTER_BILATERAL_MIXED_VECTOR_H
+#define IMAGE_FILTER_BILATERAL_MIXED_VECTOR_H
 
 
 template <typename T1,typename T2>
@@ -44,7 +45,8 @@ public:
   //@{
   //! Classical operator.
 
-  inline Mixed_vector<T1,T2>& operator=(const Mixed_vector<T1,T2>& v);
+  Mixed_vector(const Mixed_vector&) = default;
+  Mixed_vector& operator=(const Mixed_vector&) = default;
   inline bool operator==(const Mixed_vector<T1,T2>& v) const;
   inline bool operator!=(const Mixed_vector<T1,T2>& v) const;
   inline Mixed_vector<T1,T2>& operator+=(const Mixed_vector<T1,T2>& v);
@@ -118,15 +120,6 @@ inline Mixed_vector<T1,T2> operator/(const Mixed_vector<T1,T2>& v,
 template <typename T1,typename T2>
 Mixed_vector<T1,T2>::Mixed_vector(const first_type& f,const second_type& s)
   :first(f),second(s){}
-
-
-template <typename T1,typename T2>
-Mixed_vector<T1,T2>&
-Mixed_vector<T1,T2>::operator=(const Mixed_vector<T1,T2>& v){
-  first  = v.first;
-  second = v.second;
-  return *this;
-}
 
 
 template <typename T1,typename T2>

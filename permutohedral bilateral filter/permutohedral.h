@@ -1,472 +1,304 @@
-#ifndef __PERMUTOHEDRAL_LATTICE_H
-#define __PERMUTOHEDRAL_LATTICE_H
+// permutohedral.h | permutohedral bilateral filter/permutohedral.h | rev 1.0.0
+#ifndef IMAGE_FILTER_PERMUTOHEDRAL_H
+#define IMAGE_FILTER_PERMUTOHEDRAL_H
 
-#include <math.h>
-#include <stdlib.h>
-#include <stdio.h>
-#include <string.h>
+#include "Image.h"
 
+#include <algorithm>
+#include <array>
+#include <climits>
+#include <cmath>
+#include <cstddef>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <vector>
 
-using namespace std;
+// Adams, Baek and Davis, Fast High-Dimensional Filtering Using the
+// Permutohedral Lattice (2010). https://graphics.stanford.edu/papers/permutohedral/
 
-/***************************************************************/
-/* Hash table implementation for permutohedral lattice
- * 
- * The lattice points are stored sparsely using a hash table.
- * The key for each point is its spatial location in the (d+1)-
- * dimensional space.
- */
-/***************************************************************/
+namespace permutohedral_detail {
+template<int D, int V> class Lattice;
+}
+
+// Open addressing with dense key/value arrays. Only the vertex index needs to
+// live in each slot. Offsets held by the slicing table survive a resize.
 class HashTablePermutohedral {
- public:
-  /* Constructor
-   *  kd_: the dimensionality of the position vectors on the hyperplane.
-   *  vd_: the dimensionality of the value vectors
-   */
-  HashTablePermutohedral(int kd_, int vd_) : kd(kd_), vd(vd_) {
-    capacity = 1 << 15;
-    filled = 0;
-    entries = new Entry[capacity];
-    keys = new short[kd*capacity/2];
-    values = new float[vd*capacity/2];
-    memset(values, 0, sizeof(float)*vd*capacity/2);
-  }
-
-  // Returns the number of vectors stored.
-  int size() { return filled; }
-
-  // Returns a pointer to the keys array.
-  short *getKeys() { return keys; }
-
-  // Returns a pointer to the values array.
-  float *getValues() { return values; }
-
-  /* Returns the index into the hash table for a given key.
-   *     key: a pointer to the position vector.
-   *       h: hash of the position vector.
-   *  create: a flag specifying whether an entry should be created,
-   *          should an entry with the given key not found.
-   */
-  int lookupOffset(short *key, size_t h, bool create = true) {
-
-    // Double hash table size if necessary
-    if (filled >= (capacity/2)-1) { grow(); }
-	
-    // Find the entry with the given key
-    while (1) {
-      Entry e = entries[h];
-      // check if the cell is empty
-      if (e.keyIdx == -1) {
-	if (!create) return -1; // Return not found.
-	// need to create an entry. Store the given key.
-	for (int i = 0; i < kd; i++)
-	  keys[filled*kd+i] = key[i];
-	e.keyIdx = filled*kd;
-	e.valueIdx = filled*vd;
-	entries[h] = e;
-	filled++;
-	return e.valueIdx;
-      }
-	    
-      // check if the cell has a matching key
-      bool match = true;
-      for (int i = 0; i < kd && match; i++)
-	match = keys[e.keyIdx+i] == key[i];
-      if (match)
-	return e.valueIdx;
-	    
-      // increment the bucket with wraparound
-      h++;
-      if (h == capacity) h = 0;
+public:
+    HashTablePermutohedral(int dimensions, int valuesPerVertex)
+        : kd(dimensions), vd(valuesPerVertex) {
+        if (kd <= 0 || vd <= 0) throw std::invalid_argument("Invalid lattice dimensions");
+        grow();
     }
-  }
 
-  /* Looks up the value vector associated with a given key vector.
-   *        k : pointer to the key vector to be looked up.
-   *   create : true if a non-existing key should be created.
-   */
-  float *lookup(short *k, bool create = true) {
-    size_t h = hash(k) % capacity;
-    int offset = lookupOffset(k, h, create);
-    if (offset < 0) return NULL;
-    else return values + offset;
-  };
-  
-  /* Hash function used in this implementation. A simple base conversion. */  
-  size_t hash(const short *key) {
-    size_t k = 0;
-    for (int i = 0; i < kd; i++) {
-      k += key[i];
-      k *= 2531011; 
+    int size() const { return filled; }
+    short *getKeys() { return keys.data(); }
+    float *getValues() { return values.data(); }
+
+    std::size_t hash(const short *key) const { return hashKey(key, kd); }
+
+    int lookupOffset(short *key, std::size_t h, bool create = true) {
+        return locate(key, h, create, kd, vd);
     }
-    return k;
-  }
 
- private:
-  /* Grows the size of the hash table */
-  void grow() {
-    printf("Resizing hash table\n");
-	
-    size_t oldCapacity = capacity;
-    capacity *= 2;
-
-    // Migrate the value vectors.
-    float *newValues = new float[vd*capacity/2];
-    memset(newValues, 0, sizeof(float)*vd*capacity/2);
-    memcpy(newValues, values, sizeof(float)*vd*filled);
-    delete[] values;
-    values = newValues;	   
-    
-    // Migrate the key vectors.
-    short *newKeys = new short[kd*capacity/2];
-    memcpy(newKeys, keys, sizeof(short)*kd*filled);
-    delete[] keys;
-    keys = newKeys;
-	
-    Entry *newEntries = new Entry[capacity];
-	
-    // Migrate the table of indices.
-    for (size_t i = 0; i < oldCapacity; i++) {		
-      if (entries[i].keyIdx == -1) continue;
-      size_t h = hash(keys + entries[i].keyIdx) % capacity;
-      while (newEntries[h].keyIdx != -1) {
-	h++;
-	if (h == capacity) h = 0;
-      }
-      newEntries[h] = entries[i];
+    float *lookup(short *key, bool create = true) {
+        const int offset = lookupOffset(key, hash(key), create);
+        return offset < 0 ? nullptr : values.data() + offset;
     }
-    delete[] entries;
-    entries = newEntries;    
-  }
-  
-  // Private struct for the hash table entries.
-  struct Entry {
-  Entry() : keyIdx(-1), valueIdx(-1) {}
-    int keyIdx;
-    int valueIdx;
-  };
 
-  short *keys;
-  float *values;
-  Entry *entries;
-  size_t capacity, filled;
-  int kd, vd;  
+private:
+    template<int D, int V> friend class permutohedral_detail::Lattice;
+
+    static std::size_t hashKey(const short *key, int d) {
+        std::size_t h = 0;
+        for (int i = 0; i < d; ++i)
+            h = (h + static_cast<std::size_t>(key[i])) * 2531011u;
+        return h ^ (h >> 16);
+    }
+
+    int locate(const short *key, std::size_t h, bool create, int d, int v) {
+        const std::size_t mask = slots.size() - 1;
+        h &= mask;
+        while (slots[h] != -1) {
+            const int i = slots[h];
+            if (std::memcmp(keys.data() + std::size_t(i) * d, key, d * sizeof(short)) == 0)
+                return i * v;
+            h = (h + 1) & mask;
+        }
+        if (!create) return -1;
+        if (filled >= INT_MAX / v) throw std::length_error("Too many lattice values");
+        if (std::size_t(filled) == slots.size() / 2) {
+            grow();
+            h = hashKey(key, d) & (slots.size() - 1);
+            while (slots[h] != -1) h = (h + 1) & (slots.size() - 1);
+        }
+        std::copy_n(key, d, keys.data() + std::size_t(filled) * d);
+        slots[h] = filled;
+        return filled++ * v;
+    }
+
+    void grow() {
+        const std::size_t count = slots.empty() ? 1024 : slots.size();
+        if (count > keys.max_size() / kd || count > values.max_size() / vd ||
+            count > slots.max_size() / 2)
+            throw std::length_error("Lattice capacity exceeded");
+        keys.resize(count * kd);
+        values.resize(count * vd);
+        slots.assign(count * 2, -1);
+        const std::size_t mask = slots.size() - 1;
+        for (int i = 0; i < filled; ++i) {
+            std::size_t h = hash(keys.data() + std::size_t(i) * kd) & mask;
+            while (slots[h] != -1) h = (h + 1) & mask;
+            slots[h] = i;
+        }
+    }
+
+    int kd, vd, filled = 0;
+    std::vector<int> slots;
+    std::vector<short> keys;
+    std::vector<float> values;
 };
 
-/***************************************************************/
-/* The algorithm class that performs the filter
- * 
- * PermutohedralLattice::filter(...) does all the work.
- *
- */
-/***************************************************************/
-class PermutohedralLattice {
-  public:
+namespace permutohedral_detail {
+// Fixed loop bounds for grayscale (3,2) and RGB (5,4). The generic public
+// lattice keeps runtime dimensions for callers supplying other feature vectors.
+template<int D, int V>
+class Lattice {
+public:
+    static PBFimage filter(PBFimage im, PBFimage ref) {
+        if (!im.data || !ref.data || im.width != ref.width || im.height != ref.height ||
+            im.frames != ref.frames || im.channels <= 0 || im.channels == INT_MAX)
+            throw std::invalid_argument("Invalid lattice images");
 
-  /* Filters given image against a reference image.
-   *   im : image to be bilateral-filtered.
-   *  ref : reference image whose edges are to be respected.
-   */
-  static PBFimage filter(PBFimage im, PBFimage ref) {
-    //timeval t[5];
-
-    // Create lattice
-    //gettimeofday(t+0, NULL);
-    PermutohedralLattice lattice(ref.channels, im.channels+1, im.width*im.height*im.frames);
-
-    // Splat into the lattice
-    //gettimeofday(t+1, NULL); printf("Splatting...\n");
-
-    float *col = new float[im.channels+1]; 
-    col[im.channels] = 1; // homogeneous coordinate
-	
-    float *imPtr = im(0, 0, 0);
-    float *refPtr = ref(0, 0, 0);
-    for (int t = 0; t < im.frames; t++) {
-      for (int y = 0; y < im.height; y++) {
-	for (int x = 0; x < im.width; x++) {
-	  for (int c = 0; c < im.channels; c++) {
-	    col[c] = *imPtr++;
-	  }
-	  lattice.splat(refPtr, col);
-	  refPtr += ref.channels;
-	}
-      }
+        const int count = im.width * im.height * im.frames;
+        Lattice lattice(ref.channels, im.channels + 1, count);
+        std::vector<float> pixel(im.channels + 1, 1.0f);
+        for (int i = 0; i < count; ++i) {
+            std::copy_n(im.data + i * im.channels, im.channels, pixel.data());
+            lattice.splat(ref.data + i * ref.channels, pixel.data());
+        }
+        lattice.blur();
+        lattice.beginSlice();
+        PBFimage out(im.frames, im.width, im.height, im.channels);
+        for (int i = 0; i < count; ++i) {
+            lattice.slice(pixel.data());
+            // At high feature counts a valid weight can be subnormal, so
+            // forming its reciprocal in float would overflow.
+            const float weight = pixel[im.channels];
+            if (!(weight > 0)) throw std::range_error("Invalid lattice weight");
+            const bool tiny = weight < std::numeric_limits<float>::min();
+            const float scale = tiny ? 0.0f : 1.0f / weight;
+            for (int c = 0; c < im.channels; ++c)
+                out.data[i * im.channels + c] = tiny ? pixel[c] / weight : pixel[c] * scale;
+        }
+        return out;
     }
-    
-    // Blur the lattice
-    //gettimeofday(t+2, NULL); printf("Blurring...");    
-    lattice.blur();
-    
-    // Slice from the lattice
-    //gettimeofday(t+3, NULL); printf("Slicing...\n");  
-    PBFimage out(im.frames, im.width, im.height, im.channels);
-	
-    lattice.beginSlice();
-    float *outPtr = out(0, 0, 0);
-    for (int t = 0; t < im.frames; t++) {
-      for (int y = 0; y < im.height; y++) {
-	for (int x = 0; x < im.width; x++) {
-	  lattice.slice(col);
-	  float scale = 1.0f/col[im.channels];
-	  for (int c = 0; c < im.channels; c++) {
-	    *outPtr++ = col[c]*scale;
-	  }
-	}
-      }
+
+    Lattice(int dimensions, int values, int samples)
+        : hashTable(checkedDimensions(dimensions), values), d(dimensions), vd(values),
+          scaleFactor(d) {
+        if ((D && d != D) || (V && vd != V))
+            throw std::invalid_argument("Lattice dimension mismatch");
+        if (samples <= 0 || std::size_t(samples) > std::numeric_limits<std::size_t>::max() / (d + 1))
+            throw std::length_error("Invalid lattice sample count");
+        capacity = std::size_t(samples) * (d + 1);
+        replay.reset(new ReplayEntry[capacity]);
+
+        // Rescale the rotation to include the variance of splat, blur and slice.
+        for (int i = 0; i < d; ++i) {
+            scaleFactor[i] = 1.0f / std::sqrt(float(i + 1) * (i + 2));
+            scaleFactor[i] *= (d + 1) * std::sqrt(2.0f / 3.0f);
+        }
     }
-    
-    // Print time elapsed for each step
-    //gettimeofday(t+4, NULL);
-    const char *names[4] = {"Init  ", "Splat ", "Blur  ", "Slice "};	
-    //for (int i = 1; i < 5; i++)
-    //  printf("%s: %3.3f ms\n", names[i-1], (t[i].tv_sec - t[i-1].tv_sec) +
-	   //  (t[i].tv_usec - t[i-1].tv_usec)/1000000.0);
-    
-    return out;
-  }
-    
-  /* Constructor
-   *     d_ : dimensionality of key vectors
-   *    vd_ : dimensionality of value vectors
-   * nData_ : number of points in the input
-   */
- PermutohedralLattice(int d_, int vd_, int nData_) :
-  d(d_), vd(vd_), nData(nData_), hashTable(d_, vd_) {
 
-    // Allocate storage for various arrays
-    elevated = new float[d+1];
-    scaleFactor = new float[d];
-	
-    greedy = new short[d+1];
-    rank = new char[d+1];	
-    barycentric = new float[d+2];
-    replay = new ReplayEntry[nData*(d+1)];
-    nReplay = 0;
-    canonical = new short[(d+1)*(d+1)];
-    key = new short[d+1];
-    
-    // compute the coordinates of the canonical simplex, in which
-    // the difference between a contained point and the zero
-    // remainder vertex is always in ascending order. (See pg.4 of paper.)
-    for (int i = 0; i <= d; i++) {
-      for (int j = 0; j <= d-i; j++)
-	canonical[i*(d+1)+j] = i; 
-      for (int j = d-i+1; j <= d; j++)
-	canonical[i*(d+1)+j] = i - (d+1); 
-    }
-        
-    // Compute parts of the rotation matrix E. (See pg.4-5 of paper.)      
-    for (int i = 0; i < d; i++) {
-      // the diagonal entries for normalization
-      scaleFactor[i] = 1.0f/(sqrtf((float)(i+1)*(i+2)));
-
-      /* We presume that the user would like to do a Gaussian blur of standard deviation
-       * 1 in each dimension (or a total variance of d, summed over dimensions.)
-       * Because the total variance of the blur performed by this algorithm is not d,
-       * we must scale the space to offset this.
-       *
-       * The total variance of the algorithm is (See pg.6 and 10 of paper):
-       *  [variance of splatting] + [variance of blurring] + [variance of splatting]
-       *   = d(d+1)(d+1)/12 + d(d+1)(d+1)/2 + d(d+1)(d+1)/12
-       *   = 2d(d+1)(d+1)/3.
-       *
-       * So we need to scale the space by (d+1)sqrt(2/3).
-       */
-      scaleFactor[i] *= (d+1)*sqrtf(2.0/3);
-    }
-  }
-
-
-  /* Performs splatting with given position and value vectors */
-  void splat(float *position, float *value) {
-
-    // first rotate position into the (d+1)-dimensional hyperplane
-    elevated[d] = -d*position[d-1]*scaleFactor[d-1];
-    for (int i = d-1; i > 0; i--)
-      elevated[i] = (elevated[i+1] - 
-		     i*position[i-1]*scaleFactor[i-1] + 
-		     (i+2)*position[i]*scaleFactor[i]);
-    elevated[0] = elevated[1] + 2*position[0]*scaleFactor[0];
-    
-    // prepare to find the closest lattice points
-    float scale = 1.0f/(d+1);	
-    char * myrank = rank;
-    short * mygreedy = greedy;
-
-    // greedily search for the closest zero-colored lattice point
-    int sum = 0;
-    for (int i = 0; i <= d; i++) {
-      float v = elevated[i]*scale;
-      float up = ceilf(v)*(d+1);
-      float down = floorf(v)*(d+1);
-
-      if (up - elevated[i] < elevated[i] - down) mygreedy[i] = (short)up;
-      else mygreedy[i] = (short)down;
-
-      sum += mygreedy[i];
-    }
-    sum /= d+1;
-    
-    // rank differential to find the permutation between this simplex and the canonical one.
-    // (See pg. 3-4 in paper.)
-    memset(myrank, 0, sizeof(char)*(d+1));
-    for (int i = 0; i < d; i++)
-      for (int j = i+1; j <= d; j++)
-	if (elevated[i] - mygreedy[i] < elevated[j] - mygreedy[j]) myrank[i]++; else myrank[j]++;
-
-    if (sum > 0) { 
-      // sum too large - the point is off the hyperplane.
-      // need to bring down the ones with the smallest differential
-      for (int i = 0; i <= d; i++) {
-	if (myrank[i] >= d + 1 - sum) {
-	  mygreedy[i] -= d+1;
-	  myrank[i] += sum - (d+1);
-	} else
-	  myrank[i] += sum;
-      }
-    } else if (sum < 0) {
-      // sum too small - the point is off the hyperplane
-      // need to bring up the ones with largest differential
-      for (int i = 0; i <= d; i++) {
-	if (myrank[i] < -sum) {
-	  mygreedy[i] += d+1;
-	  myrank[i] += (d+1) + sum;
-	} else
-	  myrank[i] += sum;
-      }
-    }
-   
-    // Compute barycentric coordinates (See pg.10 of paper.)
-    memset(barycentric, 0, sizeof(float)*(d+2));
-    for (int i = 0; i <= d; i++) {
-      barycentric[d-myrank[i]] += (elevated[i] - mygreedy[i]) * scale;
-      barycentric[d+1-myrank[i]] -= (elevated[i] - mygreedy[i]) * scale;
-    }
-    barycentric[0] += 1.0f + barycentric[d+1];
-    
-    // Splat the value into each vertex of the simplex, with barycentric weights.
-    for (int remainder = 0; remainder <= d; remainder++) {
-      // Compute the location of the lattice point explicitly (all but the last coordinate - it's redundant because they sum to zero)
-      for (int i = 0; i < d; i++)
-	key[i] = mygreedy[i] + canonical[remainder*(d+1) + myrank[i]];
-  
-      // Retrieve pointer to the value at this vertex.
-      float * val = hashTable.lookup(key, true);
-
-      // Accumulate values with barycentric weight.
-      for (int i = 0; i < vd; i++)
-	val[i] += barycentric[remainder]*value[i];
-
-      // Record this interaction to use later when slicing
-      replay[nReplay].offset = val - hashTable.getValues();
-      replay[nReplay].weight = barycentric[remainder];
-      nReplay++;
-      
-    }
-  }
-
-  // Prepare for slicing
-  void beginSlice() {
-    nReplay = 0;
-  }
-
-  /* Performs slicing out of position vectors. Note that the barycentric weights and the simplex
-   * containing each position vector were calculated and stored in the splatting step.
-   * We may reuse this to accelerate the algorithm. (See pg. 6 in paper.)
-   */
-   void slice(float *col) {
-     float *base = hashTable.getValues();
-     for (int j = 0; j < vd; j++) col[j] = 0;
-     for (int i = 0; i <= d; i++) {
-       ReplayEntry r = replay[nReplay++];
-       for (int j = 0; j < vd; j++) {
-	 col[j] += r.weight*base[r.offset + j];
-       }
-     }
-   }
-
-   /* Performs a Gaussian blur along each projected axis in the hyperplane. */
-    void blur() {
-      // Prepare arrays
-      short *neighbor1 = new short[d+1];
-      short *neighbor2 = new short[d+1];
-      float *newValue = new float[vd*hashTable.size()];
-      float *oldValue = hashTable.getValues();
-      float *hashTableBase = oldValue;
-
-      float *zero = new float[vd];
-      for (int k = 0; k < vd; k++) zero[k] = 0;
-
-      // For each of d+1 axes,
-      for (int j = 0; j <= d; j++) {
-	printf(" %d", j);fflush(stdout);
-
-	// For each vertex in the lattice,
-	for (int i = 0; i < hashTable.size(); i++) { // blur point i in dimension j
-	  short *key    = hashTable.getKeys() + i*(d); // keys to current vertex
-	  for (int k = 0; k < d; k++) {
-	    neighbor1[k] = key[k] + 1;
-	    neighbor2[k] = key[k] - 1;
-	  }
-	  neighbor1[j] = key[j] - d;
-	  neighbor2[j] = key[j] + d; // keys to the neighbors along the given axis.
-	  
-	  float *oldVal = oldValue + i*vd;		
-	  float *newVal = newValue + i*vd;
-
-	  float *vm1, *vp1;
-
-	  vm1 = hashTable.lookup(neighbor1, false); // look up first neighbor
-	  if (vm1) vm1 = vm1 - hashTableBase + oldValue;
-	  else vm1 = zero;
-	  
-	  vp1 = hashTable.lookup(neighbor2, false); // look up second neighbor	  
-	  if (vp1) vp1 = vp1 - hashTableBase + oldValue;
-	  else vp1 = zero;
-	  
-	  // Mix values of the three vertices
-	  for (int k = 0; k < vd; k++)
-	    newVal[k] = (0.25f*vm1[k] + 0.5f*oldVal[k] + 0.25f*vp1[k]);
-	}  
-	float *tmp = newValue;
-	newValue = oldValue;
-	oldValue = tmp;
-	// the freshest data is now in oldValue, and newValue is ready to be written over
-      }
-      
-      // depending where we ended up, we may have to copy data
-      if (oldValue != hashTableBase) {
-	memcpy(hashTableBase, oldValue, hashTable.size()*vd*sizeof(float));
-	delete oldValue;
-      } else {
-	delete newValue;
-      }
-      printf("\n");
-      
-      delete zero;
-      delete neighbor1; 
-      delete neighbor2;
-    }
-    
-    private:
-
-    int d, vd, nData;
-    float *elevated, *scaleFactor, *barycentric;
-    short *canonical;    
-    short *key;
-
-    // slicing is done by replaying splatting (ie storing the sparse matrix)
-    struct ReplayEntry {
-	int offset;
-	float weight;
-    } *replay;
-    int nReplay, nReplaySub;
-
- public:
-    char  *rank;
-    short *greedy;
     HashTablePermutohedral hashTable;
+
+private:
+    // Rank in the original lattice is a signed byte.
+    static constexpr int maxDimensions = 127;
+    static constexpr int Limit = D ? D : maxDimensions;
+    static int checkedDimensions(int dimensions) {
+        if (dimensions < 1 || dimensions > maxDimensions)
+            throw std::invalid_argument("Unsupported lattice dimension");
+        return dimensions;
+    }
+
+public:
+    void splat(float *position, float *value) {
+        if (written == capacity) throw std::out_of_range("Too many lattice samples");
+        const int dim = D ? D : d;
+        const int v = V ? V : vd;
+        const int n = dim + 1;
+        std::array<float, Limit + 1> elevated;
+        elevated[dim] = -dim * position[dim - 1] * scaleFactor[dim - 1];
+        for (int i = dim - 1; i > 0; --i)
+            elevated[i] = elevated[i + 1] - i * position[i - 1] * scaleFactor[i - 1]
+                          + (i + 2) * position[i] * scaleFactor[i];
+        elevated[0] = elevated[1] + 2 * position[0] * scaleFactor[0];
+
+        // Find the nearest multiple of n (ties go down). Reserve room in the
+        // short key for projecting to the hyperplane, the simplex and a neighbor.
+        const float scale = 1.0f / n;
+        std::array<int, Limit + 1> greedy;
+        std::array<float, Limit + 1> delta;
+        int sum = 0;
+        for (int i = 0; i < n; ++i) {
+            if (!(std::abs(elevated[i]) <= SHRT_MAX - 4 * n))
+                throw std::out_of_range("Lattice coordinate outside key range");
+            const int base = static_cast<int>(elevated[i] * scale) * n;
+            const float remainder = elevated[i] - base;
+            greedy[i] = base + n * ((remainder > 0.5f * n) - (remainder <= -0.5f * n));
+            sum += greedy[i];
+            delta[i] = elevated[i] - greedy[i];
+        }
+        sum /= n;
+        if (sum < -dim || sum > dim)
+            throw std::range_error("Invalid lattice projection");
+
+        // Rank deviations, then adjust the nearest point to have zero sum.
+        std::array<int, Limit + 1> rank = {};
+        for (int i = 0; i < dim; ++i)
+            for (int j = i + 1; j < n; ++j) {
+                const bool less = delta[i] < delta[j];
+                rank[i] += less;
+                rank[j] += !less;
+            }
+        std::array<float, Limit + 2> barycentric = {};
+        for (int i = 0; i < n; ++i) {
+            rank[i] += sum;
+            if (rank[i] < 0) {
+                rank[i] += n;
+                greedy[i] += n;
+            } else if (rank[i] >= n) {
+                rank[i] -= n;
+                greedy[i] -= n;
+            }
+            const float weight = (elevated[i] - greedy[i]) * scale;
+            barycentric[dim - rank[i]] += weight;
+            barycentric[n - rank[i]] -= weight;
+        }
+        barycentric[0] += 1.0f + barycentric[n];
+
+        // The final coordinate is redundant. The canonical simplex contributes
+        // either r or r - n at each of the remaining dimensions.
+        std::array<short, Limit> key;
+        for (int r = 0; r < n; ++r) {
+            for (int i = 0; i < dim; ++i)
+                key[i] = static_cast<short>(greedy[i] + r - n * (rank[i] > dim - r));
+            const auto hash = hashTable.hashKey(key.data(), dim);
+            const int offset = hashTable.locate(key.data(), hash, true, dim, v);
+            float *vertex = hashTable.getValues() + offset;
+            for (int k = 0; k < v; ++k)
+                vertex[k] += barycentric[r] * value[k];
+            replay[written + r] = {offset, barycentric[r]};
+        }
+        written += n;
+    }
+
+    void blur() {
+        const int dim = D ? D : d;
+        const int v = V ? V : vd;
+        const int count = hashTable.size();
+        std::vector<float> scratch(std::size_t(count) * v);
+        float *src = hashTable.getValues();
+        float *dst = scratch.data();
+        std::array<short, Limit> neighbor;
+        for (int axis = 0; axis <= dim; ++axis) {
+            if (axis) std::fill_n(dst, scratch.size(), 0.0f);
+            for (int i = 0; i < count; ++i) {
+                const short *key = hashTable.getKeys() + std::size_t(i) * dim;
+                for (int j = 0; j < dim; ++j)
+                    neighbor[j] = static_cast<short>(key[j] + (j == axis ? -dim : 1));
+
+                // Visit each edge once. Scatter the reverse term to the other
+                // endpoint and add it last here to retain the original FP order.
+                const auto hash = hashTable.hashKey(neighbor.data(), dim);
+                const int other = hashTable.locate(neighbor.data(), hash, false, dim, v);
+                const int here = i * v;
+                if (other >= 0) {
+                    for (int k = 0; k < v; ++k) {
+                        dst[here + k] += 0.25f * src[other + k] + 0.5f * src[here + k];
+                        dst[other + k] += 0.25f * src[here + k];
+                    }
+                } else {
+                    for (int k = 0; k < v; ++k)
+                        dst[here + k] += 0.5f * src[here + k];
+                }
+            }
+            std::swap(src, dst);
+        }
+        if (src != hashTable.getValues())
+            std::copy_n(src, scratch.size(), hashTable.getValues());
+    }
+
+    void beginSlice() { cursor = 0; }
+
+    void slice(float *pixel) {
+        if (cursor >= written) throw std::out_of_range("No lattice sample to slice");
+        const int dim = D ? D : d;
+        const int v = V ? V : vd;
+        std::fill_n(pixel, v, 0.0f);
+        for (int i = 0; i <= dim; ++i) {
+            const ReplayEntry entry = replay[cursor++];
+            const float *vertex = hashTable.getValues() + entry.offset;
+            for (int k = 0; k < v; ++k)
+                pixel[k] += entry.weight * vertex[k];
+        }
+    }
+
+private:
+    struct ReplayEntry {
+        int offset;
+        float weight;
+    };
+    int d, vd;
+    std::vector<float> scaleFactor;
+    std::unique_ptr<ReplayEntry[]> replay;
+    std::size_t capacity, written = 0, cursor = 0;
 };
+} // namespace permutohedral_detail
+
+using PermutohedralLattice = permutohedral_detail::Lattice<0, 0>;
 
 #endif

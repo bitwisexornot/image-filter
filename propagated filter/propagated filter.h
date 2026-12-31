@@ -1,28 +1,18 @@
-#ifndef __PROPAGATED_FILTER_H_
-#define __PROPAGATED_FILTER_H_
+// propagated filter.h | propagated filter/propagated filter.h | rev 1.0.0
+#ifndef IMAGE_FILTER_PROPAGATED_FILTER_H
+#define IMAGE_FILTER_PROPAGATED_FILTER_H
 
-
+// Set when compiling the implementation to select the legacy fixed-point kernel.
 #ifndef use_fixed_type
-#define use_fixed_type (0)	// 0: original; 1: use float-type to interger-type; 
+#define use_fixed_type 0
 #endif
 
-
-/*
-@function    PropagatedFilter
-@param       [in]      src:						  input image
-@param       [in]      guidance:                  guided image
-@param       [in/out]] dst:                       output image
-@param       [in]      w:                         width of image
-@param       [in]      h:                         height of image
-@param       [in]      c:						  channel of image, only c = 1 or c = 3
-@param       [in]      r:						  local window radius
-@param       [in]      sigma_s:					  filter sigma in the coordinate space. A larger value of the parameter means that farther pixels will influence each other as long as their colors are close enough (see sigmaColor ). When d>0, it specifies the neighborhood size regardless of sigmaSpace. Otherwise, d is proportional to sigmaSpace.
-@param       [in]      sigma_r:			          filter sigma in the color space. A larger value of the parameter means that farther colors within the pixel neighborhood (see sigmaSpace) will be mixed together, resulting in larger areas of semi-equal color.
-@return£º										  0:ok; 1:error
-@brief£º
-
-*/
+// Self-guided propagation on packed 8-bit grayscale or three-channel data.
+// For compatibility, guidance must be non-null for grayscale but its pixels
+// are not read. Use src for guidance. An exact src == dst alias is supported.
+// Supply a nonnegative Manhattan radius and finite positive sigma values.
+// Returns 0 on success and 1 for invalid arguments or insufficient storage.
 int PropagatedFilter(unsigned char *src, unsigned char *guidance, unsigned char *dst,
-	int w, int h, int c, int r, float sigma_s, float sigma_r);
+                     int w, int h, int c, int r, float sigma_s, float sigma_r);
 
 #endif

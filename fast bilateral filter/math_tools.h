@@ -1,3 +1,4 @@
+// math_tools.h | fast bilateral filter/math_tools.h | rev 1.0.0
 /*! \file
 
 \verbatim
@@ -37,7 +38,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
  *  This file contains code made by Sylvain Paris under supervision of
- * François Sillion for his PhD work with <a
+ * FranÃ§ois Sillion for his PhD work with <a
  * href="http://www-artis.imag.fr">ARTIS project</a>. ARTIS is a
  * research project in the GRAVIR/IMAG laboratory, a joint unit of
  * CNRS, INPG, INRIA and UJF.
@@ -49,8 +50,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  *  The file defines several common mathematical functions.
  */
 
-#ifndef __MATH_TOOLS__
-#define __MATH_TOOLS__
+#ifndef IMAGE_FILTER_BILATERAL_MATH_TOOLS_H
+#define IMAGE_FILTER_BILATERAL_MATH_TOOLS_H
 
 
 
@@ -60,13 +61,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <ctime>
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <numeric>
 #include <vector>
 
-#ifndef WITHOUT_LIMITS
-#include <limits>
-#endif
 
 #include "array.h"
 #include "array_n.h"
@@ -93,7 +92,7 @@ namespace Math_tools{
   
   // #########################################################
   
-  inline void init_random() {std::srand(std::time(NULL));}
+  inline void init_random() {std::srand(std::time(nullptr));}
 
   template<typename Real>
   inline Real random(const Real min_value_included,
@@ -585,25 +584,18 @@ namespace Math_tools{
     typedef float        real_type;
     typedef unsigned int size_type;
     
-    typedef Index real_index_type;
     typedef Array array_type;
 
     const size_type N = array_type::dimension;
     
     typedef typename Array::key_type      key_type;
-    typedef typename key_type::value_type key_coef_type;
     
-    typedef Array_2D<real_type> coef_array_type;
-    typedef Array_2D<size_type> index_array_type;
     
-    static key_type size;
+    key_type size;
     array.all_sizes(&size);
 
-    static key_type all_zero(vector<key_coef_type>(N,0));
-    static key_type all_two(vector<key_coef_type>(N,2));
-
-    static index_array_type node(N,2);
-    static coef_array_type  coef(N,2);
+    std::array<std::array<size_type, 2>, N> node;
+    std::array<std::array<real_type, 2>, N> coef;
     
     for(size_type n=0;n<N;n++){
 
@@ -612,19 +604,19 @@ namespace Math_tools{
       
       const size_type n0 =
 	static_cast<size_type>(Math_tools::clamp(0,size_n,i_n));
-      node(n,0) = n0;
+      node[n][0] = n0;
       const real_type alpha = 1.0 - (i_n - n0);
-      coef(n,0) = alpha;
+      coef[n][0] = alpha;
       
       const size_type n1 =
 	static_cast<size_type>(Math_tools::clamp(0,size_n,i_n+1));
-      node(n,1) = n1;
-      coef(n,1) = 1.0 - alpha;
+      node[n][1] = n1;
+      coef[n][1] = 1.0 - alpha;
     }
 
     const size_type TWO_N = 1<<N;
 
-    static Geometry::Vec<TWO_N,Geometry::Vec<N,int> > corner =
+    static const Geometry::Vec<TWO_N,Geometry::Vec<N,int> > corner =
       Math_tools::unit_hypercube_corners<N>();
 
     typedef typename Array::value_type value_type;
@@ -640,8 +632,8 @@ namespace Math_tools{
       for(size_type n=0;n<N;n++){
 
 	const size_type& corner_i_n = corner_i[n];
-	p[n] = node(n,corner_i_n);
-	c   *= coef(n,corner_i_n);
+	p[n] = node[n][corner_i_n];
+	c   *= coef[n][corner_i_n];
       }
 
       res += array[p] * c;
@@ -669,26 +661,19 @@ namespace Math_tools{
     typedef float        real_type;
     typedef unsigned int size_type;
     
-    typedef Index real_index_type;
     typedef Array array_type;
 
     const size_type N = array_type::dimension;
     
     typedef typename Array::key_type      key_type;
-    typedef typename key_type::value_type key_coef_type;
     
-    typedef Array_2D<real_type> coef_array_type;
-    typedef Array_2D<size_type> index_array_type;
     
-    static key_type size;
+    key_type size;
     array.all_sizes(&size);
 
-    static key_type all_zero(vector<key_coef_type>(N,0));
-    static key_type all_two(vector<key_coef_type>(N,2));
-
-    static index_array_type node(N,2);
-    static coef_array_type  coef(N,2);
-    static coef_array_type  border_coef(N,2);
+    std::array<std::array<size_type, 2>, N> node;
+    std::array<std::array<real_type, 2>, N> coef;
+    decltype(coef) border_coef;
     
     Index& gradient = *grad;
     
@@ -699,20 +684,20 @@ namespace Math_tools{
       
       const size_type n0 =
 	static_cast<size_type>(Math_tools::clamp(0,size_n,i_n));
-      node(n,0) = n0;
+      node[n][0] = n0;
       const real_type alpha = 1.0 - (i_n - n0);
-      coef(n,0) = alpha;
+      coef[n][0] = alpha;
       
       const size_type n1 =
 	static_cast<size_type>(Math_tools::clamp(0,size_n,i_n+1));
-      node(n,1) = n1;
-      coef(n,1) = 1.0 - alpha;
+      node[n][1] = n1;
+      coef[n][1] = 1.0 - alpha;
     }
 
     
     const size_type TWO_N = 1<<N;
 
-    static Geometry::Vec<TWO_N,Geometry::Vec<N,int> > corner =
+    static const Geometry::Vec<TWO_N,Geometry::Vec<N,int> > corner =
       Math_tools::unit_hypercube_corners<N>();
 
     typedef typename Array::value_type value_type;
@@ -730,8 +715,8 @@ namespace Math_tools{
       for(size_type n=0;n<N;n++){
 
 	const size_type& corner_i_n = corner_i[n];
-	p[n] = node(n,corner_i_n);
-	c   *= coef(n,corner_i_n);
+	p[n] = node[n][corner_i_n];
+	c   *= coef[n][corner_i_n];
       }
 
       center += array[p] * c;
@@ -745,8 +730,8 @@ namespace Math_tools{
 
       border *= 0;
       
-      border_coef(d,0) = 0;
-      border_coef(d,1) = 1;
+      border_coef[d][0] = 0;
+      border_coef[d][1] = 1;
 
       for(size_type i = 0;i < TWO_N;++i){
       
@@ -758,18 +743,18 @@ namespace Math_tools{
 	for(size_type n = 0;n < N;++n){
 
 	  const size_type& corner_i_n = corner_i[n];
-	  p[n] = node(n,corner_i_n);
-	  c   *= border_coef(n,corner_i_n);
+	  p[n] = node[n][corner_i_n];
+	  c   *= border_coef[n][corner_i_n];
 	}
 
 	border += array[p] * c;
      
       }
 
-      gradient[d] = (border - center) / coef(d,0);
+      gradient[d] = (border - center) / coef[d][0];
       
-      border_coef(d,0) = coef(d,0);
-      border_coef(d,1) = coef(d,1);
+      border_coef[d][0] = coef[d][0];
+      border_coef[d][1] = coef[d][1];
     } // END OF for d
 
 //     cout<<WHERE<<endl;
@@ -788,26 +773,19 @@ namespace Math_tools{
     typedef float        real_type;
     typedef unsigned int size_type;
     
-    typedef Index real_index_type;
     typedef Array array_type;
 
     const size_type N = array_type::dimension;
     
 //     typedef Geometry::Vec<N,size_type> uint_index_type;
     typedef typename Array::key_type      key_type;
-    typedef typename key_type::value_type key_coef_type;
 
-    typedef Array_2D<real_type> coef_array_type;
-    typedef Array_2D<size_type> index_array_type;
     
-    static key_type size;
+    key_type size;
     array->all_sizes(&size);
 
-    static key_type all_zero(vector<key_coef_type>(N,0));
-    static key_type all_two(vector<key_coef_type>(N,2));
-
-    static index_array_type node(N,2);
-    static coef_array_type  coef(N,2);
+    std::array<std::array<size_type, 2>, N> node;
+    std::array<std::array<real_type, 2>, N> coef;
     
     for(size_type n=0;n<N;n++){
       
@@ -816,41 +794,21 @@ namespace Math_tools{
       
       const size_type n0 =
 	static_cast<size_type>(Math_tools::clamp(0,size_n,i_n));
-      node(n,0) = n0;
+      node[n][0] = n0;
       const real_type alpha = 1.0 - (i_n - n0);
-      coef(n,0) = alpha;
+      coef[n][0] = alpha;
       
       const size_type n1 =
-	static_cast<size_type>(Math_tools::clamp(0,size_n-1,i_n+1));
-      node(n,1) = n1;
-      coef(n,1) = 1.0 - alpha;
+	static_cast<size_type>(Math_tools::clamp(0,size_n,i_n+1));
+      node[n][1] = n1;
+      coef[n][1] = 1.0 - alpha;
     }
 
-/*
-    static Array_ND<N,bool> proxy_array(all_two);
-    
-    uint_index_type index; // = all_zero;
-    do{
-      uint_index_type p;
-      real_type       c = 1;
-      
-      for(size_type n=0;n<N;n++){
-	const size_type& index_n = index[n];
-	p[n]  = node(n,index_n);
-	c    *= coef(n,index_n);
-      }
-
-      (*array)[p] += v * c;
-    }
-    while(proxy_array.advance(&index));
-*/
 
     const size_type TWO_N = 1<<N;
 
-    static Geometry::Vec<TWO_N,Geometry::Vec<N,int> > corner =
+    static const Geometry::Vec<TWO_N,Geometry::Vec<N,int> > corner =
       Math_tools::unit_hypercube_corners<N>();
-
-    typename Array::value_type res;
 
     for(size_type i = 0;i < TWO_N;i++){
       
@@ -862,8 +820,8 @@ namespace Math_tools{
       for(size_type n=0;n<N;n++){
 
 	const size_type& corner_i_n = corner_i[n];
-	p[n] = node(n,corner_i_n);
-	c   *= coef(n,corner_i_n);
+	p[n] = node[n][corner_i_n];
+	c   *= coef[n][corner_i_n];
       }
 
       if (c > 0)
@@ -1139,7 +1097,7 @@ namespace Math_tools{
 
     for(unsigned int n=0;n<n_bits;n++){
 
-      const unsigned int B = (1<<n);
+      const T B = static_cast<T>(1u) << n;
       
       bit_array[n] = (value & B) / B;
     }
@@ -1157,7 +1115,7 @@ namespace Math_tools{
     for(unsigned int n=0;n<n_bits;n++){
 
       if (bit[n] != 0){
-	*value += (1<<n);
+	*value += (static_cast<T>(1u) << n);
       }
     }
   }

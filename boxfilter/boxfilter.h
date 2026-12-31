@@ -1,23 +1,9 @@
-#ifndef __BOXFILTER_H_
-#define  __BOXFILTER_H_
+// boxfilter.h | boxfilter/boxfilter.h | rev 1.0.0
+#ifndef IMAGE_FILTER_BOXFILTER_H
+#define IMAGE_FILTER_BOXFILTER_H
 
-#ifndef use_sse_version
-#define use_sse_version (0) // 1: use sse to get faster  0: slower than sse
-#endif
-
-/*
-@function    BoxfilterFilter
-@param       [in]      src:						  input image,single channel
-@param       [in/out]  dst:                       output image,single channel
-@param       [in]      w:                         width of image
-@param       [in]      h:                         height of image
-@param       [in]      c:						  channel of image, only c = 1
-@param       [in]      r:						  local window radius
-@return£º										  0:ok; 1:error
-@brief£º
-
-*/
-int BoxfilterFilter(unsigned char *src, unsigned char *dst,
-	int w, int h, int c, int r);
+// Packed 8-bit gray or three-channel input. Replicate edges and round to nearest.
+// Radius must be positive. Exact in-place use is supported. Returns 0 on success.
+int BoxfilterFilter(unsigned char *src, unsigned char *dst, int w, int h, int c, int r);
 
 #endif

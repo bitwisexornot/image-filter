@@ -1,792 +1,250 @@
+// propagated filter.cpp | propagated filter/propagated filter.cpp | rev 1.0.0
 #include "propagated filter.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <new>
+#include <stdexcept>
+#include <vector>
 
-#include <stdio.h>
-#include <cstdlib>
-#include <iostream>
-#include <math.h>
-#include <omp.h>
+namespace {
 
-using namespace std;
+// Chang and Wang, "Propagated Image Filtering", CVPR 2015, section 3.3.
+// Keep this implementation's original path order, 255虏 scaling and quadratic
+// approximation of exp(logWeight) to preserve byte-level rounding.
+using Byte = unsigned char;
+constexpr int stripWidth = 32;
+constexpr float scale = 255.0f * 255.0f;
 
-
-#ifdef use_fixed_type
 #if use_fixed_type
-
-//resolution factor (float-type to fixed-type)(faster)
 #ifndef flt2intFactor
-#define flt2intFactor 10	// only flt2intFactor*sigma<65536 could be valid by integer-type
+#define flt2intFactor 10
 #endif
+static_assert(flt2intFactor > 0, "flt2intFactor must be positive");
+using Distance = int;
+using Log = std::int64_t;
+using Sum = std::uint64_t;
+// The original fixed kernel adds one center sample to the numerator,
+// but ten units to the denominator. Retain this mode's truncation.
+constexpr Sum centerWeight = 10;
 
-#endif
-#endif
-
-// access matlab 2D matrix
-//#define getRef2D(dataPtr,i,j,m,n) dataPtr[(i)+(j)*(m)]
-#define getRef2D(dataPtr,i,j,m,n) dataPtr[(j)+(i)*(n)]
-
-// access matlab 3D matrix
-//#define getRef3D(dataPtr,i,j,k,m,n,z) dataPtr[(i)+((j)+(k)*(n))*(m)]
-#define getRef3D(dataPtr,i,j,k,m,n,z) dataPtr[(k)+((j)+(i)*(n))*(z)]	 // bgr
-
-
-struct PatternInfo
+int denominator(float sigma)
 {
-	int fromLocal[2];    
-	int toLocal[2];           
-};
-
-//float-type to integer-type test
-#if use_fixed_type
-
-
-/**
-* Calculate the log relationship of two points in R
-* @param RPtr
-* @param sigma
-* @param fromPoint
-* @param toPoint
-* @param nRows number of rows in R
-* @param nCols number of cols in R
-* @return
-*/
-
-int calculateLogRelationship(const unsigned char* RPtr, int  sigma, const int(&fromPoint)[2],
-	const int(&toPoint)[2], int nRows, int nCols, int zR)
-{
-	int z;
-	int diff;
-	int distanceSquare = 0;
-	for (z = 0; z < zR; ++z)
-	{
-		diff = getRef3D(RPtr, fromPoint[0], fromPoint[1], z, nRows, nCols, zR)
-			- getRef3D(RPtr, toPoint[0], toPoint[1], z, nRows, nCols, zR);
-		distanceSquare += diff*diff;
-	}
-
-	return -1 * distanceSquare / (2 * sigma * sigma);
+    // For all larger values integer division truncates to zero even at the
+    // maximum three-channel distance (3 * 255虏). Bound before squaring.
+    const int s = static_cast<int>(std::min(313.0f, sigma * scale * flt2intFactor));
+    return 2 * s * s;
 }
 
-
-
-/**
-* Calculate the log-weight between centerPoint and the toPoint through fromPoint
-* @param RPtr
-* @param sigma_d
-* @param sigma_r
-* @param fromPoint
-* @param toPoint
-* @param nRows number of rows in R
-* @param nCols number of cols in R
-* @return
-*/
-
-
-int calculateLogWeight(const unsigned char* RPtr, int  sigma_d, int  sigma_r,
-	const int* logWeightWindowPtr, int w, const int(&centerPoint)[2], const int(&fromLocal)[2],
-	const int(&toLocal)[2], int nRows, int nCols, int zR)
+bool addWeight(Log logWeight, Sum &weight, Sum &total)
 {
-	/*计算模板内坐标*/
-	int fromPoint[2] = { centerPoint[0] + fromLocal[0], centerPoint[1] + fromLocal[1] };
-	int toPoint[2] = { centerPoint[0] + toLocal[0], centerPoint[1] + toLocal[1] };
-
-	/*计算log权重*/
-	int pathLogProb = calculateLogRelationship(RPtr, sigma_d, fromPoint, toPoint, nRows, nCols, zR);
-	int rangeLogProb = calculateLogRelationship(RPtr, sigma_r, centerPoint, toPoint, nRows, nCols, zR);
-
-	/* w_(s,t-1) + D(t-1,t) + R(s,t) */
-	int logWeight = getRef2D(logWeightWindowPtr, fromLocal[0] + w, fromLocal[1] + w, 2 * w + 1, 2 * w + 1)
-		+ pathLogProb + rangeLogProb;
-
-	return logWeight;
+    constexpr float inv = 1.0f / flt2intFactor;
+    const float x = static_cast<float>(logWeight);
+    const float value = (1 + inv * x + 0.5f * inv * inv * x * x) * flt2intFactor;
+    if (!(value < static_cast<float>(std::numeric_limits<int>::max())))
+        return false;
+    weight = static_cast<Sum>(value);
+    total += weight;
+    return total <= std::numeric_limits<Sum>::max() / 255;
 }
 
-// exp(x/a)
-static int exp_int_taylor(float a, int x, int order)
+Byte normalize(Sum sum, Sum total)
 {
-	int ret;
-	float ia = 1 / a;
-	
-	int x2, x3, x4;
-	float ia2, ia3, ia4;
-
-	switch (order)
-	{
-	case 1:
-		ret = (1 + ia*x)*a;
-		break;
-	case 2:
-		ret = (1 + ia*x + 0.5f*ia*ia*x*x)*a;
-		break;
-	case 3:
-		ia2 = ia*ia;
-		x2 = x*x;
-		ret = (1 + ia*x + 0.5f*ia2*x2 + 0.1666667f*ia2*ia*x2*x)*a;
-		break;
-	case 4:
-		ia2 = ia*ia;
-		x2 = x*x;
-		ia3 = ia2*ia;
-		x3 = x2*x;
-		ret = (1 + ia*x + 0.5f*ia2*x2 + 0.1666667f*ia3*x3 + 0.0416667f*ia3*ia * x3*x)*a;
-		break;
-	case 5:
-		ia2 = ia*ia;
-		x2 = x*x;
-		ia3 = ia2*ia;
-		x3 = x2*x;
-		ia4 = ia3*ia;
-		x4 = x3*x;
-		ret = (1 + ia*x + 0.5f*ia2*x2 + 0.1666667f*ia3*x3 + 0.0416667f*ia4 * x4 + 0.0083333f*ia4*ia*x4*x)*a;
-		break;
-
-	default:
-		ret = (1 + ia*x + 0.5f*ia*ia*x*x)*a;
-		break;
-	}
-
-
-	return ret;
-}
-
-/**
-* Calculate weighted average of pixels surrounding the point
-* @param resultPixelPtr the array (with the size = zA) contains the result pixel values
-* @param RPtr
-* @param APtr
-* @param w
-* @param sigma_d
-* @param sigma_r
-* @param point
-* @param m the number of rows of R and A
-* @param n the number of columns of R and A
-* @return void
-*/
-
-
-void calculateWeightedAverage(unsigned char* resultPixelPtr, const unsigned char* RPtr, const unsigned char* APtr, 
-	const PatternInfo *pPatternInfo,
-	int w, int  sigma_d, int  sigma_r, const int(&point)[2], int m, int n, int zR, int zA) {
-
-	int k, z;
-	int patternSize = 2 * w * (w + 1);
-	int wSize = 2 * w + 1;
-
-	int  weight_int;
-	int  logWeight_int;
-
-	int * logWeightWindowPtr = new int[wSize * wSize];
-	int  totalWeight = 0, itotalWeight = 0;
-
-	int * totalWeightedSum = new int[zA];
-	for (int z = 0; z < zA; ++z)
-	{
-		totalWeightedSum[z] = 0;
-	}
-
-	// Calculate the weight of the Center Point
-	getRef2D(logWeightWindowPtr, w, w, wSize, wSize) = 0;
-	totalWeight += 10;
-	for (z = 0; z < zA; ++z)
-	{
-		totalWeightedSum[z] += getRef3D(APtr, point[0], point[1], z, m, n, zA);
-	}
-
-	for (k = 0; k < patternSize; k++)
-	{
-		if (point[0] + pPatternInfo[k].toLocal[0] < 0 || point[0] + pPatternInfo[k].toLocal[0] > m - 1
-			|| point[1] + pPatternInfo[k].toLocal[1] < 0 || point[1] + pPatternInfo[k].toLocal[1] > n - 1)
-		{
-			continue;
-		}
-
-
-		logWeight_int = calculateLogWeight(RPtr, sigma_d, sigma_r, logWeightWindowPtr,
-			w, point, pPatternInfo[k].fromLocal, pPatternInfo[k].toLocal, m, n, zR);
-
-		getRef2D(logWeightWindowPtr, w + pPatternInfo[k].toLocal[0],
-			w + pPatternInfo[k].toLocal[1], wSize, wSize) = logWeight_int;
-
-		//weight = exp(logWeight_int * 0.00390625f);// 1 / 256
-		weight_int = exp_int_taylor(flt2intFactor, logWeight_int, 2);
-
-		totalWeight += weight_int;
-
-		for (z = 0; z < zA; ++z)
-		{
-			totalWeightedSum[z] += (weight_int * (int)getRef3D(APtr, point[0] + pPatternInfo[k].toLocal[0],
-				point[1] + pPatternInfo[k].toLocal[1], z, m, n, zA)) ;
-		}
-	}
-
-	//itotalWeight = 1.f / totalWeight;
-	// Calculate result pixel value
-	for (z = 0; z < zA; ++z)
-	{
-		resultPixelPtr[z] = (totalWeightedSum[z] / totalWeight);
-	}
-
-	delete[] logWeightWindowPtr;
-	delete[] totalWeightedSum;
-
-}
-
-
-
-/*
-@function    FilterPatternInit
-@param       [in]      w:                         radius of pattern
-@param       [in/out]  pPatternInfo:              pattern
-@return：    
-@brief：     PropagationFilter pattern generator 
-*/
-void FilterPatternInit(PatternInfo *pPatternInfo, int w)
-{
-	int idx = 0;
-	int pattern_size = 2 * w * (w + 1);
-
-	// Calculate from distance 1 to window_radius
-	for (int r = 1; r < w + 1; ++r)
-	{
-		for (int dp = 0; dp < r + 1; ++dp)
-		{
-			for (int pSign = -1; pSign < 2; pSign += 2) // sign = -1, 1
-			{
-				int p = pSign*dp;
-
-
-				for (int qSign = -1; qSign < 2; qSign += 2) // sign = -1, 1
-				{
-					int q = qSign * (r - dp);
-
-					// decide fromLocal (the parent pixel t-1)
-
-					if (p * q == 0) // on the x or y axis
-					{
-						if (p == 0)
-						{
-							pPatternInfo[idx].fromLocal[0] = p;
-							pPatternInfo[idx].fromLocal[1] = q - qSign;
-						}
-						else // q == 0
-						{
-							pPatternInfo[idx].fromLocal[0] = p - pSign;
-							pPatternInfo[idx].fromLocal[1] = q;
-						}
-					}
-					else // p*q != 0 (other pixels)
-					{
-						// if r is odd -> p , else -> q
-						if (r % 2 != 0)
-						{
-							pPatternInfo[idx].fromLocal[0] = p;
-							pPatternInfo[idx].fromLocal[1] = q - qSign;
-						}
-						else
-						{
-							pPatternInfo[idx].fromLocal[0] = p - pSign;
-							pPatternInfo[idx].fromLocal[1] = q;
-						}
-					}
-
-					pPatternInfo[idx].toLocal[0] = p;
-					pPatternInfo[idx].toLocal[1] = q;
-
-					idx++;
-
-					// ensure pixels on the axis is calculated only one time 
-					if (q == 0)
-						break;
-
-				}
-
-				// ensure pixels on the axis is calculated only one time 
-				if (p == 0)
-					break;
-
-			}
-
-		}// end dp
-
-	}// end r
-
-}
-
-
-/**
-* Main function of the propagation filter
-* @param OutPtr pointer to an array where result will be stored
-* @param RPtr pointer to an array containing reference matrix
-* @param APtr pointer to an array containing input matrix
-* @param nCols the number of columns of R and A
-* @param nRows the number of rows of R and A
-* @param r window radius
-* @param sigma_d
-* @param sigma_r
-* @param zR the number of channels of R
-* @param zA the number of channels of A
-*/
-
-void pfilter(unsigned char* OutPtr, const unsigned char* RPtr, const unsigned char* APtr, int nCols, int nRows,
-	int r, float sigma_d, float sigma_r, int zR, int zA)
-{
-
-# ifdef OPENMP
-	// set number of threads used by openmp
-	// omp_set_num_threads(floor(omp_get_num_procs()/2));
-	omp_set_num_threads(floor(omp_get_num_procs() - 2));
-# endif
-
-	PatternInfo *pPatternInfo = NULL;
-
-	pPatternInfo = new PatternInfo[2 * r * (r + 1)]; 
-
-	FilterPatternInit(pPatternInfo, r);
-	//#pragma omp parallel default(shared)
-	{
-		unsigned char* resultPixelPtr = new unsigned char[zA];
-
-		int sigma_d_int = (sigma_d * flt2intFactor);
-		int sigma_r_int = (sigma_r * flt2intFactor);
-
-		//#pragma omp for schedule(runtime)
-		for (int i = 0; i < nRows; ++i)
-		{
-			for (int j = 0; j < nCols; ++j)
-			{
-				int point[2] = { i, j };
-				calculateWeightedAverage(resultPixelPtr, RPtr, APtr, pPatternInfo,
-					r, sigma_d_int, sigma_r_int, point, nRows, nCols, zR, zA);
-				for (int z = 0; z < zA; ++z)
-				{
-					getRef3D(OutPtr, i, j, z, nRows, nCols, zA) = resultPixelPtr[z];
-				}
-			}
-		}
-		delete[] resultPixelPtr;
-	}
-
-	if (pPatternInfo)delete[]pPatternInfo;
-
-	return;
-
+    return static_cast<Byte>(sum / total);
 }
 
 #else
+using Distance = float;
+using Log = float;
+using Sum = float;
+constexpr Sum centerWeight = 1.0f;
 
-/**
-* Calculate the log relationship of two points in R
-* @param RPtr
-* @param sigma
-* @param fromPoint
-* @param toPoint
-* @param nRows number of rows in R
-* @param nCols number of cols in R
-* @return
-*/
-
-float calculateLogRelationship(const unsigned char* RPtr, float sigma, const int(&fromPoint)[2], 
-	const int(&toPoint)[2], int nRows, int nCols, int zR)
+float denominator(float sigma)
 {
-	float diff;
-	float distanceSquare = 0;
-	for (int z = 0; z < zR; ++z)
-	{
-		diff = (float)getRef3D(RPtr, fromPoint[0], fromPoint[1], z, nRows, nCols, zR)
-			- (float)getRef3D(RPtr, toPoint[0], toPoint[1], z, nRows, nCols, zR);
-		distanceSquare += diff*diff;
-	}
-
-	return -1 * distanceSquare / (2 * sigma * sigma);
+    const float s = sigma * scale;
+    return 2 * s * s;
 }
 
-
-
-/**
-* Calculate the log-weight between centerPoint and the toPoint through fromPoint
-* @param RPtr
-* @param sigma_d
-* @param sigma_r
-* @param fromPoint
-* @param toPoint
-* @param nRows number of rows in R
-* @param nCols number of cols in R
-* @return
-*/
-
-
-float calculateLogWeight(const unsigned char* RPtr, float sigma_d, float sigma_r,
-	const float* logWeightWindowPtr, int w, const int(&centerPoint)[2], const int(&fromLocal)[2], 
-	const int(&toLocal)[2], int nRows, int nCols, int zR)
+bool addWeight(Log logWeight, Sum &weight, Sum &total)
 {
-	/*计算模板内坐标*/
-	int fromPoint[2] = { centerPoint[0] + fromLocal[0], centerPoint[1] + fromLocal[1] };
-	int toPoint[2] = { centerPoint[0] + toLocal[0], centerPoint[1] + toLocal[1] };
-
-	/*计算log权重*/
-	float pathLogProb = calculateLogRelationship(RPtr, sigma_d, fromPoint, toPoint, nRows, nCols, zR);
-	float rangeLogProb = calculateLogRelationship(RPtr, sigma_r, centerPoint, toPoint, nRows, nCols, zR);
-
-	/* w_(s,t-1) + D(t-1,t) + R(s,t) */
-	float logWeight = (float)getRef2D(logWeightWindowPtr, fromLocal[0] + w, fromLocal[1] + w, 2 * w + 1, 2 * w + 1)
-		+ pathLogProb + rangeLogProb;
-
-	return logWeight;
+    weight = 1 + logWeight + 0.5f * logWeight * logWeight;
+    total += weight;
+    return true;
 }
 
-
-// exp(x)
-static float exp_float_taylor(float x, int order)
+Byte normalize(Sum sum, Sum total)
 {
-	float ret;
-	float x2, x3, x4;
-
-	switch (order)
-	{
-	case 1:
-		ret = 1 + x;
-		break;
-	case 2:
-		ret = 1 + x + 0.5f*x*x;
-		break;
-	case 3:
-		x2 = x*x;
-		ret = 1 + x + 0.5f*x2 + 0.1666667f*x2*x;
-		break;
-	case 4:
-		x2 = x*x;
-		x3 = x2*x;
-		ret = 1 + x + 0.5f*x2 + 0.1666667f*x3 + 0.0416667f * x3*x;
-		break;
-	case 5:
-		x2 = x*x;
-		x3 = x2*x;
-		x4 = x3*x;
-		ret = 1 + x + 0.5f*x2 + 0.1666667f*x3 + 0.0416667f * x4 + 0.0083333f*x4*x;
-		break;
-	default:
-		ret = 1 + x + 0.5f*x*x;
-		break;
-	}
-
-	return ret;
+    return static_cast<Byte>(std::min(255.0f, sum * (1.0f / total) + 0.5f));
 }
-
-/**
-* Calculate weighted average of pixels surrounding the point
-* @param resultPixelPtr the array (with the size = zA) contains the result pixel values
-* @param RPtr
-* @param APtr
-* @param w
-* @param sigma_d
-* @param sigma_r
-* @param point
-* @param m the number of rows of R and A
-* @param n the number of columns of R and A
-* @return void
-*/
-
-
-void calculateWeightedAverage(unsigned char* resultPixelPtr, const unsigned char* RPtr, const unsigned char* APtr, const PatternInfo *pPatternInfo,
-	int w, float sigma_d, float sigma_r, const int(&point)[2], int m, int n, int zR, int zA) {
-
-	int k;
-	int patternSize = 2 * w * (w + 1);
-	int wSize = 2 * w + 1;
-
-	float weight;
-	float logWeight;
-
-	float* logWeightWindowPtr = new float[wSize * wSize];
-	float totalWeight = 0, itotalWeight = 0;
-	float* totalWeightedSum = new float[zA];
-	for (int z = 0; z < zA; ++z)
-	{
-		totalWeightedSum[z] = 0;
-	}
-
-	// Calculate the weight of the Center Point
-	getRef2D(logWeightWindowPtr, w, w, wSize, wSize) = 0;
-	totalWeight += 1.0;
-	for (int z = 0; z < zA; ++z)
-	{
-		totalWeightedSum[z] += (float)getRef3D(APtr, point[0], point[1], z, m, n, zA);
-	}
-
-	for (k = 0; k < patternSize; k++)
-	{
-		if (point[0] + pPatternInfo[k].toLocal[0] < 0 || point[0] + pPatternInfo[k].toLocal[0] > m - 1
-			|| point[1] + pPatternInfo[k].toLocal[1] < 0 || point[1] + pPatternInfo[k].toLocal[1] > n - 1)
-		{
-			continue;
-		}
-
-
-		logWeight = calculateLogWeight(RPtr, sigma_d, sigma_r, logWeightWindowPtr,
-			w, point, pPatternInfo[k].fromLocal, pPatternInfo[k].toLocal, m, n, zR);
-
-		getRef2D(logWeightWindowPtr, w + pPatternInfo[k].toLocal[0],
-			w + pPatternInfo[k].toLocal[1], wSize, wSize) = logWeight;
-
-		//weight = exp(logWeight);
-		weight = exp_float_taylor(logWeight,2);
-
-		totalWeight += weight;
-
-		for (int z = 0; z < zA; ++z)
-		{
-			totalWeightedSum[z] += weight * getRef3D(APtr, point[0] + pPatternInfo[k].toLocal[0],
-				point[1] + pPatternInfo[k].toLocal[1], z, m, n, zA);
-		}
-	}
-
-	itotalWeight = 1.f / totalWeight;
-	// Calculate result pixel value
-	for (int z = 0; z < zA; ++z)
-	{
-		resultPixelPtr[z] = (totalWeightedSum[z] * itotalWeight + 0.5f);
-	}
-
-	delete[] logWeightWindowPtr;
-	delete[] totalWeightedSum;
-
-}
-
-
-
-/*
-@function    FilterPatternInit
-@param       [in]      w:                         radius of pattern
-@param       [in/out]  pPatternInfo:              pattern
-@return：    
-@brief：     PropagationFilter pattern generator 
-*/
-void FilterPatternInit(PatternInfo *pPatternInfo, int w)
-{
-	int idx = 0;
-	int pattern_size = 2 * w * (w + 1);
-
-	// Calculate from distance 1 to window_radius
-	for (int r = 1; r < w + 1; ++r)
-	{
-		for (int dp = 0; dp < r + 1; ++dp)
-		{
-			for (int pSign = -1; pSign < 2; pSign += 2) // sign = -1, 1
-			{
-				int p = pSign*dp;
-
-
-				for (int qSign = -1; qSign < 2; qSign += 2) // sign = -1, 1
-				{
-					int q = qSign * (r - dp);
-
-					// decide fromLocal (the parent pixel t-1)
-
-					if (p * q == 0) // on the x or y axis
-					{
-						if (p == 0)
-						{
-							pPatternInfo[idx].fromLocal[0] = p;
-							pPatternInfo[idx].fromLocal[1] = q - qSign;
-						}
-						else // q == 0
-						{
-							pPatternInfo[idx].fromLocal[0] = p - pSign;
-							pPatternInfo[idx].fromLocal[1] = q;
-						}
-					}
-					else // p*q != 0 (other pixels)
-					{
-						// if r is odd -> p , else -> q
-						if (r % 2 != 0)
-						{
-							pPatternInfo[idx].fromLocal[0] = p;
-							pPatternInfo[idx].fromLocal[1] = q - qSign;
-						}
-						else
-						{
-							pPatternInfo[idx].fromLocal[0] = p - pSign;
-							pPatternInfo[idx].fromLocal[1] = q;
-						}
-					}
-
-					pPatternInfo[idx].toLocal[0] = p;
-					pPatternInfo[idx].toLocal[1] = q;
-
-					idx++;
-
-					// ensure pixels on the axis is calculated only one time 
-					if (q == 0)
-						break;
-
-				}
-
-				// ensure pixels on the axis is calculated only one time 
-				if (p == 0)
-					break;
-
-			}
-
-		}// end dp
-
-	}// end r
-
-}
-
-
-/**
-* Main function of the propagation filter
-* @param OutPtr pointer to an array where result will be stored
-* @param RPtr pointer to an array containing reference matrix
-* @param APtr pointer to an array containing input matrix
-* @param nCols the number of columns of R and A
-* @param nRows the number of rows of R and A
-* @param r window radius
-* @param sigma_d
-* @param sigma_r
-* @param zR the number of channels of R
-* @param zA the number of channels of A
-*/
-
-void pfilter(unsigned char* OutPtr, const unsigned char* RPtr, const unsigned char* APtr, int nCols, int nRows,
-	int r, float sigma_d, float sigma_r, int zR, int zA)
-{
-
-# ifdef OPENMP
-	// set number of threads used by openmp
-	// omp_set_num_threads(floor(omp_get_num_procs()/2));
-	omp_set_num_threads(floor(omp_get_num_procs() - 2));
-# endif
-
-	PatternInfo *pPatternInfo = NULL;
-
-	pPatternInfo = new PatternInfo[2 * r * (r + 1)]; 
-
-	FilterPatternInit(pPatternInfo, r);
-//#pragma omp parallel default(shared)
-	{
-		unsigned char* resultPixelPtr = new unsigned char[zA];
-
-
-
-//#pragma omp for schedule(runtime)
-		for (int i = 0; i < nRows; ++i)
-		{
-			for (int j = 0; j < nCols; ++j)
-			{
-				int point[2] = { i, j };
-				calculateWeightedAverage(resultPixelPtr, RPtr, APtr, pPatternInfo,
-					r, sigma_d, sigma_r, point, nRows, nCols, zR, zA);
-				for (int z = 0; z < zA; ++z)
-				{
-					getRef3D(OutPtr, i, j, z, nRows, nCols, zA) = resultPixelPtr[z];
-				}
-			}
-		}
-		delete[] resultPixelPtr;
-	}
-
-	if (pPatternInfo)delete[]pPatternInfo;
-
-	return;
-
-}
-
 #endif
 
-
-void _propagated_filter_singlechannel(unsigned char *src, unsigned char *guidance, unsigned char *dst,
-	int w, int h, int r, float sigma_s, float sigma_r)
+template<int channels>
+Distance squaredDistance(const Byte *a, const Byte *b, int pixels)
 {
-	int c = 1;
-	float _scale = 255 * 255;	//if regularization, _scale = 1; if no regularization, _scale =  255*255
-
-	pfilter(dst, src, src, w, h, r, (float)(sigma_s * _scale), (float)(sigma_r* _scale), c, c);
-
+    Distance distance = 0;
+    for (int c = 0; c < channels; ++c) {
+        const Distance delta = static_cast<Distance>(a[c * pixels]) - b[c * pixels];
+        distance += delta * delta;
+    }
+    return distance;
 }
 
-int propagated_filter_singlechannel(unsigned char *src, unsigned char *guidance, unsigned char *dst,
-	int w, int h, int c, int r, float sigma_s, float sigma_r)
+// On a diamond of known radius, one coordinate and the sign of the other
+// identify each point. Index by the shorter dimension to bound scratch space
+// even for a one-pixel-wide image and a very large radius.
+struct Ring {
+    struct Path {
+        Log value[stripWidth];
+    };
+
+    const bool byRow;
+    const int span;
+    std::vector<Path> paths;
+
+    Ring(int w, int h, int radius)
+        : byRow(h <= w), span(std::min(radius, std::min(w, h) - 1)),
+          paths(4 * span + 2) {}
+
+    Path &at(int x, int y)
+    {
+        return byRow ? paths[2 * (span + y) + (x > 0)]
+                     : paths[2 * (span + x) + (y > 0)];
+    }
+};
+
+template<int channels>
+int filter(const Byte *src, Byte *dst, int w, int h, int radius, float sigmaS, float sigmaR)
 {
-	if (src == NULL || guidance == NULL || dst == NULL)
-		return 1;
+    const auto ds = denominator(sigmaS);
+    const auto dr = denominator(sigmaR);
+    if (ds == 0 || dr == 0)
+        return 1;
 
-	if (w <= 0 || h <= 0 || (c != 1))
-		return 1;
+    radius = std::min(radius, (w - 1) + (h - 1));
+    const int pixels = w * h;
+    Ring previous(w, h, radius), current(w, h, radius);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w;) {
+            const int count = std::min(stripWidth, w - x);
+            const int base = y * w + x;
+            Sum totals[stripWidth];
+            Sum sums[channels][stripWidth];
+            for (int i = 0; i < count; ++i) {
+                previous.at(0, 0).value[i] = 0;
+                totals[i] = centerWeight;
+                for (int c = 0; c < channels; ++c)
+                    sums[c][i] = src[base + i + c * pixels];
+            }
 
-	_propagated_filter_singlechannel(src, guidance, dst, w, h, r, sigma_s, sigma_r);
+            // Clip once per step. Whenever the neighbor is in bounds, its
+            // parent is too, since it lies between that neighbor and the center.
+            const auto propagate = [&](int dx, int dy, int px, int py) -> bool {
+                const int begin = dx < -x ? -dx - x : 0;
+                const int end = dx > 0 ? std::min(count, w - x - dx) : count;
+                if (begin >= end)
+                    return true;
 
-	return 0;
+                const auto &parent = previous.at(px, py);
+                auto &child = current.at(dx, dy);
+                const int target = (y + dy) * w + (x + begin + dx);
+                const int origin = (y + py) * w + (x + begin + px);
+                for (int i = begin; i < end; ++i) {
+                    const int offset = i - begin;
+                    const Byte *neighbor = src + target + offset;
+                    const Byte *from = src + origin + offset;
+                    const Byte *center = src + base + i;
+                    const auto path = -squaredDistance<channels>(from, neighbor, pixels) / ds;
+                    const auto range = -squaredDistance<channels>(center, neighbor, pixels) / dr;
+                    child.value[i] = parent.value[i] + path + range;
+                    Sum weight;
+                    if (!addWeight(child.value[i], weight, totals[i]))
+                        return false;
+                    for (int c = 0; c < channels; ++c)
+                        sums[c][i] += weight * neighbor[c * pixels];
+                }
+                return true;
+            };
+
+            // Walk the same diamond for adjacent centers in lockstep. A step
+            // reads only the previous ring, so only two rings are needed.
+            const int maxX = std::max(x + count - 1, w - x - 1);
+            const int maxY = std::max(y, h - y - 1);
+            for (int d = 1; d <= std::min(radius, maxX + maxY); ++d) {
+                for (int ay = std::max(0, d - maxX); ay <= std::min(d, maxY); ++ay) {
+                    const int ax = d - ay;
+                    for (int sy : {-1, 1}) {
+                        const int dy = sy * ay;
+                        if ((ay == 0 && sy > 0) || dy < -y || dy >= h - y)
+                            continue;
+                        for (int sx : {-1, 1}) {
+                            if (ax == 0 && sx > 0)
+                                continue;
+                            const int dx = sx * ax;
+                            // Shorten the nonzero axis. Otherwise shorten y
+                            // on even rings and x on odd rings.
+                            const bool vertical = ax == 0 || (ay != 0 && d % 2 == 0);
+                            const int px = vertical ? dx : dx - sx;
+                            const int py = vertical ? dy - sy : dy;
+                            if (!propagate(dx, dy, px, py))
+                                return 1;
+                        }
+                    }
+                }
+                previous.paths.swap(current.paths);
+            }
+            for (int i = 0; i < count; ++i) {
+                if (!std::isfinite(totals[i]))
+                    return 1;
+                for (int c = 0; c < channels; ++c) {
+                    if (!std::isfinite(sums[c][i]))
+                        return 1;
+                    dst[(base + i) * channels + c] = normalize(sums[c][i], totals[i]);
+                }
+            }
+            x += count;
+        }
+    }
+    return 0;
 }
 
-void _propagated_filter_color(unsigned char *src, unsigned char *guidance, unsigned char *dst,
-	int w, int h, int r, float sigma_s, float sigma_r)
-{
-	int c = 3;
-	float _scale = 255 * 255;	//if regularization, _scale = 1; if no regularization, _scale =  255*255
+} // namespace
 
-	pfilter(dst, src, src, w, h, r, (float)(sigma_s * _scale), (float)(sigma_r* _scale), c, c);
-
-}
-
-
-int propagated_filter_color(unsigned char *src, unsigned char *guidance, unsigned char *dst,
-	int w, int h, int c, int r, float sigma_s, float sigma_r)
-{
-	if (src == NULL || dst == NULL)
-		return 1;
-
-	if (w <= 0 || h <= 0 || (c != 3))
-		return 1;
-
-	_propagated_filter_color(src, guidance, dst, w, h, r, sigma_s, sigma_r);
-
-	return 0;
-}
-
-/*
-@function    PropagatedFilter
-@param       [in]      src:						  input image
-@param       [in]      guidance:                  guided image
-@param       [in/out]] dst:                       output image
-@param       [in]      w:                         width of image
-@param       [in]      h:                         height of image
-@param       [in]      c:						  channel of image, only c = 1 or c = 3
-@param       [in]      r:						  local window radius
-@param       [in]      sigma_s:					  filter sigma in the coordinate space. A larger value of the parameter means that farther pixels will influence each other as long as their colors are close enough (see sigmaColor ). When d>0, it specifies the neighborhood size regardless of sigmaSpace. Otherwise, d is proportional to sigmaSpace.
-@param       [in]      sigma_r:			          filter sigma in the color space. A larger value of the parameter means that farther colors within the pixel neighborhood (see sigmaSpace) will be mixed together, resulting in larger areas of semi-equal color.
-@return：										  0:ok; 1:error
-@brief：
-
-*/
 int PropagatedFilter(unsigned char *src, unsigned char *guidance, unsigned char *dst,
-	int w, int h, int c, int r, float sigma_s, float sigma_r)
+                     int w, int h, int c, int r, float sigma_s, float sigma_r)
 {
-	int _code = 0;
-	if (src == NULL || dst == NULL)
-		return 1;
-
-	if (w <= 0 || h <= 0 || !(c == 1 || c == 3))
-		return 1;
-
-	switch (c)
-	{
-	case 1:
-		_code = propagated_filter_singlechannel(src, guidance, dst, w, h, c, r, sigma_s, sigma_r);
-		break;
-
-	case 3:
-		_code = propagated_filter_color(src, guidance, dst, w, h, c, r, sigma_s, sigma_r);
-		break;
-
-	default:
-		_code = 1;
-		break;
-	}
-
-
-	return _code;
+    if (!src || !dst || (c == 1 && !guidance) || (c != 1 && c != 3) ||
+        w <= 0 || h <= 0 || w > std::numeric_limits<int>::max() / h / c ||
+        r < 0 || !std::isfinite(sigma_s) || !std::isfinite(sigma_r) ||
+        sigma_s <= 0 || sigma_r <= 0)
+        return 1;
+#if !use_fixed_type
+    if (r == 0) {
+        std::memmove(dst, src, w * h * c);
+        return 0;
+    }
+#endif
+    try {
+        std::vector<Byte> copy;
+        if (c == 3) {
+            // Separate channels once so all inner-loop loads are contiguous.
+            const int pixels = w * h;
+            copy.resize(3 * pixels);
+            for (int i = 0; i < pixels; ++i)
+                for (int component = 0; component < 3; ++component)
+                    copy[component * pixels + i] = src[3 * i + component];
+            src = copy.data();
+        } else if (src == dst) {
+            copy.assign(src, src + w * h * c);
+            src = copy.data();
+        }
+        return c == 1 ? filter<1>(src, dst, w, h, r, sigma_s, sigma_r)
+                      : filter<3>(src, dst, w, h, r, sigma_s, sigma_r);
+    } catch (const std::bad_alloc &) {
+        return 1;
+    } catch (const std::length_error &) {
+        return 1;
+    }
 }
-
-
-

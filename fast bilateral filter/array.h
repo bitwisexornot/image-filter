@@ -1,3 +1,4 @@
+// array.h | fast bilateral filter/array.h | rev 1.0.0
 /*! \file
 
 \verbatim
@@ -37,7 +38,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
  *  This file contains code made by Sylvain Paris under supervision of
- * François Sillion for his PhD work with <a
+ * FranÃ§ois Sillion for his PhD work with <a
  * href="http://www-artis.imag.fr">ARTIS project</a>. ARTIS is a
  * research project in the GRAVIR/IMAG laboratory, a joint unit of
  * CNRS, INPG, INRIA and UJF.
@@ -52,17 +53,27 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  * access through a vector variable.
  */
 
-#ifndef __ARRAY__
-#define __ARRAY__
+#ifndef IMAGE_FILTER_BILATERAL_ARRAY_H
+#define IMAGE_FILTER_BILATERAL_ARRAY_H
 
   
-#ifdef ARRAY_EXCEPTION
-#  include <stdexcept>
-#else
-#  include <iostream>
-#endif
+#include <cstddef>
+#include <limits>
+#include <stdexcept>
+#include <utility>
   
 #include <vector>
+
+namespace Image_filter {
+namespace detail {
+inline std::size_t checkedArea(std::size_t x, std::size_t y, std::size_t z = 1) {
+  const auto limit = std::numeric_limits<std::size_t>::max();
+  if ((x && y > limit / x) || (z && x * y > limit / z))
+    throw std::length_error("Image array size overflow");
+  return x * y * z;
+}
+} // namespace detail
+} // namespace Image_filter
 
 //#ifndef NO_XML
 //#include <sstream>
@@ -246,7 +257,7 @@ private:
   //@{
   //! Dimension of the array.
 
-  int x_dim,y_dim;
+  size_type x_dim,y_dim;
   //@}
 
   //! Storage structure.
@@ -459,7 +470,7 @@ private:
   //@{
   //! Dimension of the array.
 
-  int x_dim,y_dim,z_dim;
+  size_type x_dim,y_dim,z_dim;
   //@}
 
   //! Storage structure.
@@ -527,7 +538,7 @@ Array_2D<T,A>::Array_2D(const size_type nx,
 			const size_type ny,
 			const T& val,
 			const A& a)
-  :x_dim(nx),y_dim(ny),storage(nx*ny,val,a){}
+  :x_dim(nx),y_dim(ny),storage(Image_filter::detail::checkedArea(nx,ny),val,a){}
 
 
 /*!
@@ -545,7 +556,7 @@ Array_2D<T,A>::Array_2D(Element_iterator begin_elt,
 			const A& a)
   :x_dim(nx),y_dim(ny),storage(a){
 
-  const size_type s = x_dim*y_dim;
+  const size_type s = Image_filter::detail::checkedArea(nx,ny);
   storage.reserve(s);
   
   Element_iterator elt;
@@ -555,14 +566,7 @@ Array_2D<T,A>::Array_2D(Element_iterator begin_elt,
   }
 
   if (index!=s) {
-    storage.clear();
-    storage.reserve(0);
-#ifdef ARRAY_EXCEPTION
     throw std::length_error("Not enough elements to initialize the array");
-#else
-    std::cerr<<"[Array_2D<T,A>::Array_2D] Not enough elements to initialize the array"<<std::endl;
-    exit(1);
-#endif
   }
 }
 
@@ -577,9 +581,9 @@ void
 Array_2D<T,A>::assign(const size_type nx,
 		      const size_type ny,
 		      const T& val){
+  storage.assign(Image_filter::detail::checkedArea(nx,ny), val);
   x_dim = nx;
   y_dim = ny;
-  storage.assign(x_dim*y_dim,val);;
 }
 
 
@@ -634,24 +638,17 @@ template<typename T,typename A>
 void
 Array_2D<T,A>::resize(const size_type nx,
 		      const size_type ny){
+  storage.resize(Image_filter::detail::checkedArea(nx,ny));
   x_dim = nx;
   y_dim = ny;
-  storage.resize(x_dim * y_dim);
 }
 
 
 template<typename T,typename A> 
 void
 Array_2D<T,A>::swap(Array_2D<T,A>& a){
-  size_type x_buf = x_dim;
-  size_type y_buf = y_dim;
-  
-  x_dim = a.x_dim;
-  y_dim = a.y_dim;
-
-  a.x_dim = x_buf;
-  a.y_dim = y_buf;
-
+  std::swap(x_dim, a.x_dim);
+  std::swap(y_dim, a.y_dim);
   storage.swap(a.storage);
 }
 
@@ -727,17 +724,12 @@ typename Array_2D<T,A>::reference
 Array_2D<T,A>::at(const Vector_position& v){
 
   if ((v[0]>=x_dim)||(v[1]>=y_dim)){
-#ifdef ARRAY_EXCEPTION
     if (v[0]>=x_dim) {
       throw std::out_of_range("Out of range X");
     }
     else{
       throw std::out_of_range("Out of range Y");
     }
-#else
-    std::cerr<<"[Array_2D<T,A>::at] Out of range"<<std::endl;
-    exit(1);
-#endif
   }
   
   return storage[offset(v)];
@@ -750,17 +742,12 @@ typename Array_2D<T,A>::const_reference
 Array_2D<T,A>::at(const Vector_position& v) const{
 
   if ((v[0]>=x_dim)||(v[1]>=y_dim)){
-#ifdef ARRAY_EXCEPTION
     if (v[0]>=x_dim) {
       throw std::out_of_range("Out of range X");
     }
     else{
       throw std::out_of_range("Out of range Y");
     }
-#else
-    std::cerr<<"[Array_2D<T,A>::at] Out of range"<<std::endl;
-    exit(1);
-#endif
   }
   
     return storage[offset(v)];
@@ -772,17 +759,12 @@ typename Array_2D<T,A>::reference
 Array_2D<T,A>::at(const size_type x,const size_type y){
 
   if ((x>=x_dim)||(y>=y_dim)){
-#ifdef ARRAY_EXCEPTION
     if (x>=x_dim) {
       throw std::out_of_range("Out of range X");
     }
     else{
       throw std::out_of_range("Out of range Y");
     }
-#else
-    std::cerr<<"[Array_2D<T,A>::at] Out of range"<<std::endl;
-    exit(1);
-#endif
   }
 
    return storage[offset(x,y)]; 
@@ -794,17 +776,12 @@ typename Array_2D<T,A>::const_reference
 Array_2D<T,A>::at(const size_type x,const size_type y) const{
 
   if ((x>=x_dim)||(y>=y_dim)){
-#ifdef ARRAY_EXCEPTION
     if (x>=x_dim) {
       throw std::out_of_range("Out of range X");
     }
     else{
       throw std::out_of_range("Out of range Y");
     }
-#else
-    std::cerr<<"[Array_2D<T,A>::at] Out of range"<<std::endl;
-    exit(1);
-#endif
   }
 
   return storage[offset(x,y)]; 
@@ -874,9 +851,8 @@ Array_2D<T,A>::offset(const Vector_position& v) const{
 
 #ifdef CHECK_ARRAY_ACCESS
   if ((v[0] >= x_dim) || (v[1] >= y_dim)){
-    std::cerr<<"Array_2D: Out of range ("<<v[0]<<","<<v[1]<<"), actual size is "<<x_dim<<"x"<<y_dim<<std::endl;
+    throw std::out_of_range("Invalid array index");
   }
-  exit(1);
 #endif
   
   return v[0]*y_dim + v[1];
@@ -889,9 +865,8 @@ Array_2D<T,A>::offset(const size_type& x,const size_type& y) const{
   
 #ifdef CHECK_ARRAY_ACCESS
   if ((x >= x_dim) || (y >= y_dim)){
-    std::cerr<<"Array_2D: Out of range ("<<x<<","<<y<<"), actual size is "<<x_dim<<"x"<<y_dim<<std::endl;
+    throw std::out_of_range("Invalid array index");
   }
-  exit(1);
 #endif
   
     return x*y_dim + y;
@@ -962,7 +937,7 @@ Array_2D<T,A>::offset(const size_type& x,const size_type& y) const{
 
 template<typename T,typename A>
 Array_3D<T,A>::Array_3D(const A& a)
-  :x_dim(0),y_dim(0),z_dim(0),storage(){}
+  :x_dim(0),y_dim(0),z_dim(0),storage(a){}
 
 
 template<typename T,typename A>
@@ -971,7 +946,7 @@ Array_3D<T,A>::Array_3D(const size_type nx,
 			const size_type nz,
 			const T& val,
 			const A& a)
-  :x_dim(nx),y_dim(ny),z_dim(nz),storage(nx*ny*nz,val,a){}
+  :x_dim(nx),y_dim(ny),z_dim(nz),storage(Image_filter::detail::checkedArea(nx,ny,nz),val,a){}
 
 
 /*!
@@ -990,7 +965,7 @@ Array_3D<T,A>::Array_3D(Element_iterator begin_elt,
 			const A& a)
   :x_dim(nx),y_dim(ny),z_dim(nz),storage(a){
 
-  const size_type s = x_dim*y_dim*z_dim;
+  const size_type s = Image_filter::detail::checkedArea(nx,ny,nz);
   storage.reserve(s);
   
   Element_iterator elt;
@@ -1000,14 +975,7 @@ Array_3D<T,A>::Array_3D(Element_iterator begin_elt,
   }
 
   if (index!=s) {
-    storage.clear();
-    storage.reserve(0);
-#ifdef ARRAY_EXCEPTION
     throw std::length_error("Not enough elements to initialize the array");
-#else
-    std::cerr<<"[Array_3D<T,A>::Array_3D] Not enough elements to initialize the array"<<std::endl;
-    exit(1);
-#endif
   }
 }
 
@@ -1023,10 +991,10 @@ Array_3D<T,A>::assign(const size_type nx,
 		      const size_type ny,
 		      const size_type nz,
 		      const T& val){
+  storage.assign(Image_filter::detail::checkedArea(nx,ny,nz), val);
   x_dim = nx;
   y_dim = ny;
   z_dim = nz;  
-  storage.assign(x_dim*y_dim*z_dim,val);;
 }
 
 
@@ -1098,28 +1066,19 @@ void
 Array_3D<T,A>::resize(const size_type nx,
 		      const size_type ny,
 		      const size_type nz){
+  storage.resize(Image_filter::detail::checkedArea(nx,ny,nz));
   x_dim = nx;
   y_dim = ny;
   z_dim = nz;
-  storage.resize(x_dim * y_dim * z_dim);
 }
 
 
 template<typename T,typename A> 
 void
 Array_3D<T,A>::swap(Array_3D<T,A>& a){
-  size_type x_buf = x_dim;
-  size_type y_buf = y_dim;
-  size_type z_buf = z_dim;
-  
-  x_dim = a.x_dim;
-  y_dim = a.y_dim;
-  z_dim = a.z_dim;
-
-  a.x_dim = x_buf;
-  a.y_dim = y_buf;
-  a.z_dim = z_buf;
-
+  std::swap(x_dim, a.x_dim);
+  std::swap(y_dim, a.y_dim);
+  std::swap(z_dim, a.z_dim);
   storage.swap(a.storage);
 }
 
@@ -1205,7 +1164,6 @@ typename Array_3D<T,A>::reference
 Array_3D<T,A>::at(const Vector_position& v){
 
   if ((v[0]>=x_dim)||(v[1]>=y_dim)||(v[2]>=z_dim)){
-#ifdef ARRAY_EXCEPTION
     if (v[0]>=x_dim) {
       throw std::out_of_range("Out of range X");
     }
@@ -1215,10 +1173,6 @@ Array_3D<T,A>::at(const Vector_position& v){
     else {
       throw std::out_of_range("Out of range Z");
     }
-#else
-    std::cerr<<"[Array_3D<T,A>::at] Out of range"<<std::endl;
-    exit(1);
-#endif
   }
   
   return storage[offset(v)];
@@ -1231,7 +1185,6 @@ typename Array_3D<T,A>::const_reference
 Array_3D<T,A>::at(const Vector_position& v) const{
 
   if ((v[0]>=x_dim)||(v[1]>=y_dim)||(v[2]>=z_dim)){
-#ifdef ARRAY_EXCEPTION
     if (v[0]>=x_dim) {
       throw std::out_of_range("Out of range X");
     }
@@ -1241,10 +1194,6 @@ Array_3D<T,A>::at(const Vector_position& v) const{
     else {
       throw std::out_of_range("Out of range Z");
     }
-#else
-    std::cerr<<"[Array_3D<T,A>::at] Out of range"<<std::endl;
-    exit(1);
-#endif
   }
   
     return storage[offset(v)];
@@ -1258,7 +1207,6 @@ Array_3D<T,A>::at(const size_type x,
 		  const size_type z){
 
   if ((x>=x_dim)||(y>=y_dim)||(z>=z_dim)){
-#ifdef ARRAY_EXCEPTION
     if (x>=x_dim) {
       throw std::out_of_range("Out of range X");
     }
@@ -1268,9 +1216,6 @@ Array_3D<T,A>::at(const size_type x,
     else {
       throw std::out_of_range("Out of range Z");
     }
-#else
-    std::cerr<<"[Array_3D<T,A>::at] Out of range"<<std::endl;
-#endif
   }
 
    return storage[offset(x,y,z)]; 
@@ -1284,7 +1229,6 @@ Array_3D<T,A>::at(const size_type x,
 		  const size_type z) const{
 
   if ((x>=x_dim)||(y>=y_dim)||(z>=z_dim)){
-#ifdef ARRAY_EXCEPTION
     if (x>=x_dim) {
       throw std::out_of_range("Out of range X");
     }
@@ -1294,9 +1238,6 @@ Array_3D<T,A>::at(const size_type x,
     else {
       throw std::out_of_range("Out of range Z");
     }
-#else
-    std::cerr<<"[Array_3D<T,A>::at] Out of range"<<std::endl;
-#endif
   }
 
   return storage[offset(x,y,z)]; 
@@ -1366,7 +1307,7 @@ Array_3D<T,A>::offset(const Vector_position& v) const{
 
 #ifdef CHECK_ARRAY_ACCESS
   if ((v[0] >= x_dim) || (v[1] >= y_dim) || (v[2] >= z_dim)){
-    std::cerr<<"Array_3D: Out of range ("<<v[0]<<","<<v[1]<<","<<v[2]<<"), actual size is "<<x_dim<<"x"<<y_dim<<"x"<<z_dim<<std::endl;
+    throw std::out_of_range("Invalid array index");
   }
 #endif
 
@@ -1382,7 +1323,7 @@ Array_3D<T,A>::offset(const size_type& x,
 
 #ifdef CHECK_ARRAY_ACCESS
   if ((x >= x_dim) || (y >= y_dim) || (z >= z_dim)){
-    std::cerr<<"Array_3D: Out of range ("<<x<<","<<y<<","<<z<<"), actual size is "<<x_dim<<"x"<<y_dim<<"x"<<z_dim<<std::endl;
+    throw std::out_of_range("Invalid array index");
   }
 #endif
 
